@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v354';
+const BUILD_TAG = 'v355';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -12893,7 +12893,8 @@ function renderAlignment(options = {}) {
             + 'No sequences loaded. Paste FASTA/MSF in the Input menu and click Load, or drop a file on the page. '
             + '<br><span class="empty-hint-examples" style="display:inline-block; margin-top:8px; font-style:normal;">'
             + '<a href="?url=examples/svk_k4.fa&amp;title=SVK%20SINE%20(K1%E2%80%93K4)">Try an example alignment</a> (40 SINE copies, 4 subfamilies) · '
-            + '<a href="examples.html" target="_blank" rel="noopener">Worked examples</a>: one tool already run</span></div>';
+            + '<a href="examples.html" target="_blank" rel="noopener">Worked examples</a>: one tool already run</span>'
+            + '<div class="empty-hint-licence" style="margin-top:8px; font-style:normal;">Free to use. Licence: <a href="https://github.com/Toki-bio/MSA-viewer/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a>; codon aligner (MACSE port): <a href="https://github.com/Toki-bio/MSA-viewer/blob/main/LICENSE-MACSE" target="_blank" rel="noopener">CeCILL 2.1</a>; <a href="https://github.com/Toki-bio/MSA-viewer/blob/main/LICENSE-MAFFT" target="_blank" rel="noopener">MAFFT: BSD</a>.</div></div>';
         syncCodonModePanel();
         return;
     }
