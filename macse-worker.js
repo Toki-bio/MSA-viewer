@@ -128,7 +128,11 @@ function makePool(size) {
 function poolSize(requested) {
     if (typeof Worker === 'undefined') return 0;                     // no nested workers in this browser
     const hw = (self.navigator && self.navigator.hardwareConcurrency) || 2;
-    return Math.max(0, Math.min(requested || 8, hw - 1));
+    // One core is left to the page from 3 cores up. On 2 cores hw - 1 gave 1, below the pool's minimum of 2, so
+    // MACSE ran single-threaded; 2 threads there were ~10% faster with no dropped page frames (2026-11-30,
+    // tests/macse-port/worker_test.js "pool size by CPU count"). One core: no pool.
+    if (hw < 2) return 0;
+    return Math.max(0, Math.min(requested || 8, Math.max(2, hw - 1)));
 }
 
 let sharedPool = null;

@@ -103,6 +103,20 @@ const check = (cond, msg) => { if (!cond) { fails++; console.log('FAIL', msg); }
     check(out[out.length - 1].ok && out[out.length - 1].stats.engine === 'fast', 'fast engine still works in codon-align-worker.js');
     check(typeof f.ctx.MacseAlign === 'undefined', 'codon-align-worker.js does not load the MACSE port');
 
+    // 7. pool size by CPU count (2026-11-30). poolSize was hardwareConcurrency - 1, so a 2-core machine got no pool and
+    // MACSE ran on one thread (functional check "Codon-aware (MACSE engine, default) ... (pool, tiles, WebAssembly)"
+    // failed on a 2-CPU machine). Measured there on the 3.6 kb fixture 14911at40674: 2 pool threads ~10% faster, no
+    // dropped page frames. A 1-core machine still gets no pool; 3+ cores keep one core for the page.
+    {
+        const pw = makeWorker('macse-worker.js');
+        pw.ctx.Worker = function () {};
+        const size = hw => { pw.ctx.navigator.hardwareConcurrency = hw; return pw.ctx.poolSize(); };
+        const got = [1, 2, 3, 4, 8, 16].map(size);
+        check(got.join(',') === '0,2,2,3,7,8', 'pool size by CPU count 1,2,3,4,8,16 -> 0,2,2,3,7,8: ' + got.join(','));
+        pw.ctx.Worker = undefined;
+        check(size(8) === 0, 'no pool where a worker cannot start workers');
+    }
+
     console.log(fails ? `${fails} FAILED` : 'all worker checks passed');
     process.exit(fails ? 1 : 0);
 })();
