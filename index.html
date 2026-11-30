@@ -13,7 +13,7 @@
     <meta property="og:image" content="https://toki-bio.github.io/MSA-viewer/img/interface-layout.png">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://toki-bio.github.io/MSA-viewer/">
-    <link rel="stylesheet" href="styles.css?v=210">
+    <link rel="stylesheet" href="styles.css?v=211">
     <!-- MAFFT WASM alignment (runs locally in browser) -->
     <script src="disttbfast.js"></script>
     <script src="mafft-wasm.js"></script>
@@ -732,7 +732,7 @@
                                 <button id="addSequencesButton" title="Add new sequences and align them to the existing alignment">Add &amp; Align…</button>
                                 <button id="degapBlockLeftButton" title="Remove gaps in the selected column block and pack residues to the LEFT">Degap block ←</button>
                                 <button id="degapBlockRightButton" title="Remove gaps in the selected column block and pack residues to the RIGHT">Degap block →</button>
-                                <button id="macsePresetButton" class="al-btn-wide" title="Frameshift-aware codon alignment of coding sequences with MACSE v2.07 (built in): sets Sequence type to Coding sequence, then Realign All, Realign Selected and Add &amp; Align use it">Codon alignment (MACSE)…</button>
+                                <button id="macsePresetButton" class="al-btn-wide" title="Frameshift-aware codon alignment of coding sequences with MACSE v2.07 (built in): sets Sequence type to Coding sequence, then Realign All, Realign Selected and Add &amp; Align use it">Codon alignment…</button>
                             </div>
                             <div class="al-settings">
                                 <label for="mafftSeqType">Sequence type</label>
@@ -772,14 +772,14 @@
                                     <label title="Automatically reverse-complement sequences that appear to be in the wrong orientation (nucleotide only)"><input type="checkbox" id="mafftAdjustDir"> Adjust direction</label>
                                     <label title="Reorder output sequences by similarity (guide-tree order) instead of input order. With Realign Block, you are asked whether to apply that order to the whole MSA (default No)."><input type="checkbox" id="mafftReorder"> Reorder by similarity</label>
                                     <span class="al-kline">
-                                        <label title="Do not align. Only compute a k-mer guide-tree order (k set on the right). Realign All applies it to the whole MSA. Realign Block orders rows by the selected region and asks before applying (default No)."><input type="checkbox" id="mafftReorderOnly"> Reorder only (no alignment)</label>
+                                        <label title="Do not align. Only compute a k-mer guide-tree order (k set on the right). Realign All applies it to the whole MSA. Realign Block orders rows by the selected region and asks before applying (default No)."><input type="checkbox" id="mafftReorderOnly"> Reorder only</label>
                                         <label class="al-k" title="k-mer length (3-12, default 6) of the similarity tree used by Reorder by similarity and Reorder only. The same setting as k in Clustering, Group by k-mer.">k <input type="number" id="mafftReorderK" min="3" max="12" value="6" step="1"></label>
                                     </span>
                                 </div>
                                 <span class="al-head" title="Questions Realign Block asks; tick to stop asking and use the stored answer">Block prompts</span>
                                 <div class="al-checks">
-                                    <label title="Skip the Realign Block prompt about reverse-complementing full sequences (stored default: Yes). Uncheck to be asked each time."><input type="checkbox" id="mafftDontAskAdjust"> Don't ask (full-seq RC)</label>
-                                    <label title="Skip the Realign Block prompt about applying region order to the whole MSA (stored default: No). Uncheck to be asked each time."><input type="checkbox" id="mafftDontAskReorder"> Don't ask (apply order)</label>
+                                    <label title="Skip the Realign Block prompt about reverse-complementing full sequences (stored default: Yes). Uncheck to be asked each time."><input type="checkbox" id="mafftDontAskAdjust"> No RC prompt</label>
+                                    <label title="Skip the Realign Block prompt about applying region order to the whole MSA (stored default: No). Uncheck to be asked each time."><input type="checkbox" id="mafftDontAskReorder"> No order prompt</label>
                                 </div>
                                 <!-- Offset (-e) omitted: disttbfast treats -e as a boolean flag, not a value-taking option -->
                             </div>
@@ -845,7 +845,6 @@
                 </div>
             </div>
 
-            <div id="finderBox"><input id="finderInput" type="search" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="Find a function" placeholder="Find a function…" autocomplete="off" spellcheck="false" title="Every function of the program: type a name, Enter runs it (Ctrl+K)"></div>
 
             <div class="menu-section menu-align-right" id="shortcuts-section">
                 <div class="section-header" data-section="shortcuts">
@@ -993,6 +992,7 @@
                     </div>
                 </div>
             </div>
+            <div id="finderBox"><input id="finderInput" type="search" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="Find a function" placeholder="Find a function…" autocomplete="off" spellcheck="false" title="Every function of the program: type a name, Enter runs it (Ctrl+K)"></div>
             <div id="headerInfoPanel">
                 <!-- Static fallback shown before script.js runs; script.js overwrites it
                      from BUILD_TAG. Keep in sync with BUILD_TAG or it silently rots. -->
@@ -1513,7 +1513,7 @@ B: -</pre>
     <script src="realign-region.js?v=5"></script>
     <script src="genome-fasta.js?v=2"></script>
     <script src="genome-window.js?v=4"></script>
-    <script src="script.js?v=419"></script>
+    <script src="script.js?v=420"></script>
     <script src="genome-view.js?v=6"></script>
     <script src="a11y.js?v=3"></script>
     <script src="tree-draw.js?v=179"></script>

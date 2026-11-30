@@ -19584,6 +19584,56 @@ check('Sessions: autosaving 10 million residues never blocks the page for 50 ms 
   return { pass: r.kept && worst < 50, detail: JSON.stringify(r) };
 });
 
+// ---- Phone (owner, 2026-11-30: "unusable from a phone screen, scrolling doesn't work by sweep") ----
+// Canvas (the default view) and Canvas Block moved only on a mouse wheel or the thin scrollbars: a one-finger
+// swipe on a phone did nothing, so most of the alignment could not be reached. A swipe must pan the view the
+// way the finger goes (up-left shows later rows and columns), keep going a little after the finger lifts, and a
+// tap must still be a tap (no pan).
+async function _phoneSwipe(cdp, page, x0, y0, dx, dy, steps = 10) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + dx * i / steps, y: y0 + dy * i / steps }] });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+check('Phone: a one-finger swipe pans Canvas and Canvas Block; a tap does not', async (page) => {
+  const origin = new URL(page.url()).origin;
+  const b = await launch({ canvasBlock: true });
+  try {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(30000);
+    await p.goto(origin + '/index.html', { waitUntil: 'networkidle' });
+    await loadFasta(p, makeFasta(120, 900));
+    const cdp = await ctx.newCDPSession(p);
+    const off = () => p.evaluate(() => ({ x: _canvasState.offsetX, y: _canvasState.offsetY }));
+    const out = {};
+    for (const mode of ['canvas', 'block']) {
+      await setMode(p, mode);
+      const r = await p.evaluate(() => { const c = document.getElementById('alignmentCanvas').getBoundingClientRect(); return { x: c.x, y: c.y, w: c.width, h: c.height }; });
+      const x0 = r.x + r.w * 0.75, y0 = r.y + Math.min(r.h, 600) * 0.8;
+      const a = await off();
+      await _phoneSwipe(cdp, p, x0, y0, mode === 'canvas' ? -150 : 0, -250);
+      await p.waitForTimeout(80);
+      const bLift = await off();
+      await p.waitForTimeout(900);   // the glide after the finger lifts
+      const c = await off();
+      // a tap: no movement
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 - 100 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await p.waitForTimeout(300);
+      const d = await off();
+      out[mode] = { a, bLift, c, d };
+    }
+    const cv = out.canvas, bl = out.block;
+    const pass = cv.bLift.y >= 200 && cv.bLift.x >= 120 && cv.c.y > cv.bLift.y
+      && bl.bLift.y >= 200 && bl.c.y >= bl.bLift.y
+      && cv.d.x === cv.c.x && cv.d.y === cv.c.y && bl.d.y === bl.c.y;
+    return { pass, detail: JSON.stringify(out) };
+  } finally { await b.close().catch(() => {}); }
+});
+
 async function main() {
   const { server, baseUrl } = await start();
   const results = [];

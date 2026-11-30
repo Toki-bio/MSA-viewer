@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v352';
+const BUILD_TAG = 'v353';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -7924,6 +7924,62 @@ function _renderCanvasAlignment(len, conservationData, shadeMode, blackThresh, d
         } else _wheelTo(dx, dy);
     }, { passive: false });
 
+    // One-finger swipe (owner, 2026-11-30: on a phone Canvas and Canvas Block could not be scrolled at all: there is
+    // no wheel, and a finger drag fires no mouse events). The view follows the finger and glides on after it lifts.
+    // A tap moves nothing and stays a click: the pan, and preventDefault (which would cancel the click), start only
+    // once the finger has travelled 8 px. Two fingers are left to the browser (pinch zoom).
+    // Regression check "Phone: a one-finger swipe pans Canvas and Canvas Block".
+    let _touch = null, _glide = 0;
+    const _stopGlide = () => { if (_glide) cancelAnimationFrame(_glide); _glide = 0; };
+    canvas.addEventListener('touchstart', (e) => {
+        _stopGlide();
+        if (e.touches.length !== 1) { _touch = null; return; }
+        const t = e.touches[0];
+        _touch = { x: t.clientX, y: t.clientY, ox: _canvasState.offsetX, oy: _canvasState.offsetY, panning: false, samples: [] };
+    }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+        if (!_touch) return;
+        if (e.touches.length !== 1) { _touch = null; return; }
+        const t = e.touches[0];
+        const dx = blockLayout ? 0 : t.clientX - _touch.x, dy = t.clientY - _touch.y;
+        if (!_touch.panning) {
+            if (Math.hypot(t.clientX - _touch.x, dy) < 8) return;
+            _touch.panning = true;
+            _wheelAnim = null; _canvasState.wheelAnimating = false;
+            hideTooltip();
+        }
+        if (e.cancelable) e.preventDefault();
+        _canvasState.offsetX = _touch.ox - dx;
+        _canvasState.offsetY = _touch.oy - dy;
+        clampOffsets();
+        scheduleDraw();
+        const now = performance.now();
+        _touch.samples.push({ t: now, x: t.clientX, y: t.clientY });
+        while (_touch.samples.length > 2 && now - _touch.samples[0].t > 100) _touch.samples.shift();
+    }, { passive: false });
+    const _touchEnd = () => {
+        const tp = _touch; _touch = null;
+        if (!tp || !tp.panning || _reducedMotion() || tp.samples.length < 2) return;
+        const s0 = tp.samples[0], s1 = tp.samples[tp.samples.length - 1], dt = Math.max(1, s1.t - s0.t);
+        if (performance.now() - s1.t > 120) return;   // the finger stopped before it lifted
+        let vx = blockLayout ? 0 : -(s1.x - s0.x) / dt, vy = -(s1.y - s0.y) / dt;   // px per ms, in offset terms
+        let last = performance.now();
+        const step = (now) => {
+            _glide = 0;
+            if (!_isCurrent()) return;
+            const ms = Math.min(48, now - last); last = now;
+            const bx = _canvasState.offsetX, by = _canvasState.offsetY;
+            _canvasState.offsetX += vx * ms; _canvasState.offsetY += vy * ms;
+            clampOffsets(); scheduleDraw();
+            const k = Math.pow(0.996, ms); vx *= k; vy *= k;   // about 1 s to come to rest
+            const stuck = _canvasState.offsetX === bx && _canvasState.offsetY === by;
+            if (!stuck && Math.hypot(vx, vy) > 0.02) _glide = requestAnimationFrame(step);
+        };
+        _glide = requestAnimationFrame(step);
+    };
+    canvas.addEventListener('touchend', _touchEnd);
+    canvas.addEventListener('touchcancel', () => { _touch = null; });
+
     // Touch/drag pan
     let dragging = false, dragStartX, dragStartY, dragOx, dragOy;
     canvas.addEventListener('mousedown', (e) => {
@@ -12835,8 +12891,9 @@ function renderAlignment(options = {}) {
         // example alignment through the ?url= loader
         alignmentContainer.innerHTML = '<div style="padding:20px; color:#666; font-style:italic; white-space:normal; overflow-wrap:anywhere;">'
             + 'No sequences loaded. Paste FASTA/MSF in the Input menu and click Load, or drop a file on the page. '
-            + '<a href="?url=examples/svk_k4.fa&amp;title=SVK%20SINE%20(K1%E2%80%93K4)" style="font-style:normal;">Try an example alignment</a> (40 SINE copies, 4 subfamilies).'
-            + '<br><span style="display:inline-block; margin-top:8px; font-style:normal;">New here? <a href="examples.html" target="_blank" rel="noopener">See worked examples</a>: small alignments with one tool already run.</span></div>';
+            + '<br><span class="empty-hint-examples" style="display:inline-block; margin-top:8px; font-style:normal;">'
+            + '<a href="?url=examples/svk_k4.fa&amp;title=SVK%20SINE%20(K1%E2%80%93K4)">Try an example alignment</a> (40 SINE copies, 4 subfamilies) · '
+            + '<a href="examples.html" target="_blank" rel="noopener">Worked examples</a>: one tool already run</span></div>';
         syncCodonModePanel();
         return;
     }
@@ -30172,7 +30229,7 @@ const DEMOS = {
         },
         note: "This is cmah_primates.fa from the examples/demo folder of the GitHub repository: the CMAH coding sequence of chimpanzee,"
             + " bonobo, gorilla, orangutan, macaque and human (GenBank). The human copy lacks 92 bases, an exon lost in human evolution"
-            + "; 92 is not a multiple of 3, so the reading frame shifts. \"Codon alignment (MACSE)\" (Alignment menu) aligned the sequenc"
+            + "; 92 is not a multiple of 3, so the reading frame shifts. \"Codon alignment\" (Alignment menu, MACSE) aligned the sequenc"
             + "es codon by codon with MACSE v2.07, which allows frameshifts: it reports one frameshift, in the human row only, and no i"
             + "nternal stop. Details are in the browser console."
     },
