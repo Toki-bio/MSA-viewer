@@ -503,6 +503,7 @@ function _posGradPalette() {
     }
     return (_posGrad.palette = out);
 }
+const _posGradLooks = new Map();   // colour -> shared overlay look (residueOverlay's Canvas fast path)
 function _posGradColour(p) {
     const N = _posGrad.consensus.length || 1;
     const k = Math.min(POSGRAD_STEPS - 1, Math.max(0, Math.floor((p - 1) * POSGRAD_STEPS / N)));
@@ -740,6 +741,21 @@ function residueOverlay(ctx, pos, base) {
     const snp = ctx.snp ? _clusterCharDiag(ctx.header, pos, base) : null;
     const pgk = ctx.pg ? ctx.pg.hit[pos] : 0;   // monomer number (0: outside every match)
     if (!hit && !tsd && !tsdPrev && !dotReg && !rep && !snp && !pgk) return null;
+    // Canvas draw, the gradient alone on this residue: one shared, read-only look per colour step
+    // (an object per cell made a full redraw of a 600 x 600 view ~50 % slower)
+    if (ctx.noTitles && pgk && !hit && !tsd && !tsdPrev && !dotReg && !rep && !snp) {
+        const p = ctx.pg.pos[pos];
+        if (p <= 0) return null;
+        const bg = _posGradColour(p);
+        let o = _posGradLooks.get(bg);
+        if (!o) {
+            o = Object.freeze({ bg, fg: '#111', bold: false, sans: false, italic: false, deco: Object.freeze([]), decoColor: null,
+                titles: Object.freeze([]), hit: null, tsd: false, tsdPrev: false, dotReg: false, rep: null, snp: null, covered: Object.freeze([]),
+                key: '|||||G' + bg });
+            _posGradLooks.set(bg, o);
+        }
+        return o;
+    }
     const o = { bg: null, fg: null, bold: false, sans: false, italic: false, deco: [], decoColor: null,
         titles: [], hit: hit || null, tsd, tsdPrev, dotReg, rep: rep || null, snp, covered: [] };
     let pgBg = '';
@@ -764,7 +780,7 @@ function residueOverlay(ctx, pos, base) {
         if (!o.bg) { o.bg = _tsdColour() + '55'; o.fg = '#111'; }   // a third of the mark's strength
     }
     if (pgk) {
-        o.titles.push(_posGradTooltip(ctx.pg, pos));
+        if (!ctx.noTitles) o.titles.push(_posGradTooltip(ctx.pg, pos));
         const p = ctx.pg.pos[pos];
         if (p > 0) {   // an insertion relative to the consensus keeps no colour
             pgBg = _posGradColour(p);
@@ -7787,6 +7803,7 @@ function _renderCanvasAlignment(len, conservationData, shadeMode, blackThresh, d
             const y = HEADER_H +i * rowPitch - oy;
             const seq = state.seqs[i].seq;
             const ovCtx = _overlayRowCtx(i);
+            ovCtx.noTitles = true;   // the draw needs no tooltip text (the gradient's is built per residue); hover asks again
             const trim = state.trimBoundaries;
             // Codon analysis on this row: stop codon bases (span.codon-stop), synonymous /
             // non-synonymous underlines (span.codon-syn / .codon-nonsyn); AA only hides the bases
