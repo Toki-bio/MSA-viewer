@@ -2888,6 +2888,12 @@ check('Highlight diffs: in-place update matches a full redraw exactly', async (p
   const out = {};
   const shots = {};
   const settle = () => page.waitForTimeout(400);
+  // Only the sequence rows: the page's top bar is drawn over the top of the frame, and its button corners differ by 1 grey level
+  // between two screenshots on GitHub's Linux Chrome (run 46940931353); they are not part of the alignment drawing
+  const shotRows = async () => {
+    const clip = await page.evaluate(() => { const c = document.getElementById('alignmentContainer'); const cr = c.getBoundingClientRect(); const top = Math.max(cr.top, c.querySelector('.seq-line').getBoundingClientRect().top); return { x: cr.left + scrollX, y: top + scrollY, width: cr.width, height: cr.bottom - top }; });
+    return page.screenshot({ clip, fullPage: true });
+  };
   for (const mode of ['modeBlocks', 'modeSingle']) {
     await page.evaluate((m) => { const r = document.getElementById(m); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }, mode);
     await page.waitForTimeout(1200);
@@ -2902,9 +2908,9 @@ check('Highlight diffs: in-place update matches a full redraw exactly', async (p
     for (const [name, fn] of steps) {
       await page.evaluate(fn); await settle();
       const renders = await page.evaluate(() => (window.__marked.isConnected && window.__marked.__mark === 1) ? 0 : 1);
-      const inPlace = await page.locator('#alignmentContainer').screenshot();
+      const inPlace = await shotRows();
       await page.evaluate(() => renderAlignment()); await settle();
-      const redrawn = await page.locator('#alignmentContainer').screenshot();
+      const redrawn = await shotRows();
       shots[mode + ':' + name] = redrawn;
       await mark();
       const diffCols = await page.evaluate(() => state._diffColumns ? state._diffColumns.size : 0);
