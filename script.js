@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v355';
+const BUILD_TAG = 'v356';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -1066,6 +1066,8 @@ function applyColumnEdit(op, rows) {
             setTimeout(() => showMessage('2D blocks cleared: the columns changed. Run Show 2D again to recalculate.', 4500), 400);
         }
     }
+
+    if (all) _annotNoteColOp({ col: f.col });   // features on alignment columns follow (annotation follows edits)
 
     // what Undo must put back, stored on the undo entry this edit just pushed
     if (all && state.deletedHistory.length) {
@@ -8389,6 +8391,13 @@ function _renderCanvasAlignment(len, conservationData, shadeMode, blackThresh, d
 
     // Phase 5: right-click context menu (mirrors DOM mode's alignmentContainer contextmenu handler)
     canvas.addEventListener('contextmenu', (e) => {
+        // Right-click on an annotation feature: its edit menu
+        const annHit = _canvasHitTestAnnot(e.clientX, e.clientY);
+        if (annHit) {
+            e.preventDefault();
+            showAnnotFeatureMenu(e, annHit.d);
+            return;
+        }
         // Right-click on name column → context menu for that sequence's row
         const nameHit = _canvasHitTestName(e.clientX, e.clientY);
         if (nameHit) {
@@ -9336,6 +9345,7 @@ function _prepareAnnotLayout(len) {
     state._annotLayout = null;
     state._annotReport = null;
     state._annotPlaced = null;
+    _annotCheckEdits();   // an edit since the last placement: move the features with their residues, or ask
     const a = state.annot;
     if (!a || !a.features.length || !state.seqs?.length) return;
     const chromIdx = new Map();
@@ -9475,6 +9485,15 @@ function _buildAnnotTrackLine(colStart, colEnd, cw) {
         if (!fe) return;
         e.stopPropagation();
         _annotSelectFeature(+fe.dataset.fi, e.shiftKey || isCtrlModifier(e));
+    });
+    // right-click: edit the feature (owner, 2026-12-01: delete, adjust edges)
+    line.addEventListener('contextmenu', e => {
+        const fe = e.target.closest('.annot-feat');
+        const d = fe && state._annotLayout?.feats[+fe.dataset.fi];
+        if (!d) return;
+        e.preventDefault();
+        e.stopPropagation();
+        showAnnotFeatureMenu(e, d);
     });
     return line;
 }
@@ -9651,7 +9670,8 @@ function setAnnotation(text, sourceName) {
         showMessage(`No BED features found in ${sourceName}`, 4000);
         return false;
     }
-    state.annot = { text: String(text), sourceName, trackName: parsed.trackName, features: parsed.features, skippedLines: parsed.skipped };
+    state.annot = { text: String(text), sourceName, trackName: parsed.trackName, features: parsed.features, skippedLines: parsed.skipped, lineage: ++_annotLineageN };
+    _annotColOps = []; _annotHidePrompt();
     // A mitochondrial gene set (tRNAs, rRNAs, ND/COX/ATP/CYTB) with the Standard code
     // still selected: switch to the vertebrate mitochondrial code, and say so. A whole
     // mitogenome has many such features; a single-gene file (one COX1 feature) counts when
@@ -9715,7 +9735,7 @@ function _annotFromGenBank(seqs) {
     }
     const text = lines.join('\n') + '\n';
     const parsed = parseBedText(text);
-    state.annot = { text, sourceName: 'GenBank features', trackName: 'GenBank features', features: parsed.features, skippedLines: parsed.skipped, fromGenBank: true };
+    state.annot = { text, sourceName: 'GenBank features', trackName: 'GenBank features', features: parsed.features, skippedLines: parsed.skipped, fromGenBank: true, lineage: ++_annotLineageN };
     const codeSel = el('codonCode');
     if (table && codeSel && [...codeSel.options].some(o => o.value === table) && codeSel.value !== table) {
         codeSel.value = table;
@@ -9726,10 +9746,513 @@ function _annotFromGenBank(seqs) {
 function clearAnnotation() {
     if (!state.annot) return;
     state.annot = null;
+    _annotHidePrompt();
     state._annotLayout = null;
     state._annotReport = null;
     if (state.seqs?.length) renderAlignment();
     updateAnnotPanel();
+}
+
+// ============================================================================
+// ANNOTATION FOLLOWS EDITS (owner, 2026-12-01: "when editing the alignment, for example a reverse complement, the
+// annotation track stays")
+// ============================================================================
+// A feature on a sequence holds positions in that sequence's ungapped residues; a feature on '*' holds alignment
+// columns. RevComp, deleting or inserting columns, a hard trim, typing or deleting residues and the sequence editor
+// change those positions, and the features stayed where they were, over other residues. Each annotation keeps the
+// basis it was placed on (per sequence its gapped and ungapped text; the alignment width). After an edit the change
+// is worked out from it, and the features move with their residues, keep their coordinates, or the user is asked
+// (Annotation > After edits). A renamed sequence (Rename, RevComp's rc_ prefix) keeps its features. Undo puts back
+// the annotation the edit changed: pushUndo stores it. Regression checks "Annotation follows edits: ...".
+
+let _annotLineageN = 0;     // one number per loaded annotation: Undo puts back only an annotation of the same load
+let _annotColOps = [];      // whole-alignment column edits since the basis: { col } (applyColumnEdit) or { rcW }
+let _annotLoadN = 0;        // alignment loads: a basis from another alignment is not compared
+let _annotPending = null;   // the question on screen: { annot, follow, keep }
+
+const _annotUngap = s => s.replace(/[-.]/g, '');   // the gaps the track places features by (_prepareAnnotLayout)
+function _annotNoteColOp(op) { if (state.annot && _annotColOps) _annotColOps.push(op); }
+
+function _annotFollowMode() {
+    const v = el('annotFollowMode')?.value;
+    return v === 'always' || v === 'never' ? v : 'ask';
+}
+
+function _annotBasisFor(features) {
+    const rows = new Map();
+    for (const f of features) {
+        if (rows.has(f.chrom)) continue;
+        const si = _annotResolveChrom(f.chrom);
+        if (si === 'cols' || si < 0) { rows.set(f.chrom, null); continue; }
+        const s = state.seqs[si];
+        rows.set(f.chrom, { header: s.header, gapped: s.seq, ungapped: _annotUngap(s.seq) });
+    }
+    return { rows, width: state.seqs.reduce((m, q) => Math.max(m, q.seq.length), 0), load: _annotLoadN };
+}
+
+// BED12 text of features (state.annot.text: snapshots and the session store keep the annotation as text)
+function _annotToBed(trackName, features) {
+    const out = [];
+    if (trackName) out.push(`track name="${String(trackName).replace(/"/g, "'")}"`);
+    for (const f of features) {
+        const cds = f.coding !== false && f.cdsBlocks && f.cdsBlocks.length ? f.cdsBlocks : null;
+        const thick = f.coding === false ? [f.start, f.start]
+            : cds ? [Math.min(...cds.map(b => b[0])), Math.max(...cds.map(b => b[1]))] : [f.start, f.end];
+        const rgb = /^#[0-9a-f]{6}$/i.test(f.color || '') ? [1, 3, 5].map(i => parseInt(f.color.slice(i, i + 2), 16)).join(',') : '0';
+        const cols = [f.chrom, f.start, f.end, String(f.name || '.').replace(/\s+/g, '_'), f.score ?? 0, f.strand || '.', thick[0], thick[1], rgb];
+        const desc = String(f.desc || '').replace(/[\t\r\n]+/g, ' ');
+        if (f.blocks?.length || desc) {
+            const b = f.blocks?.length ? f.blocks : [[f.start, f.end]];
+            cols.push(b.length, b.map(x => x[1] - x[0]).join(',') + ',', b.map(x => x[0] - f.start).join(',') + ',');
+        }
+        if (desc) cols.push(desc);
+        out.push(cols.join('\t'));
+    }
+    return out.join('\n') + '\n';
+}
+
+// The same annotation (same load) with these features, placed on the alignment as it is now
+function _annotWith(features, a = state.annot) {
+    return { ...a, features, text: _annotToBed(a.trackName, features), basis: _annotBasisFor(features) };
+}
+
+// [s, e) through a position map m (old position -> new, -1 = gone): the new [s', e'), or null when nothing is left
+function _annotMapInterval(s, e, m) {
+    let a = -1, b = -1;
+    for (let i = Math.max(0, s), n = Math.min(e, m.length); i < n; i++) {
+        const j = m[i];
+        if (j >= 0) { if (a < 0 || j < a) a = j; if (j > b) b = j; }
+    }
+    return a < 0 ? null : [a, b + 1];
+}
+
+function _annotMapFeature(f, m, flip, chrom) {
+    const iv = _annotMapInterval(f.start, f.end, m);
+    if (!iv) return null;
+    const mb = bl => (Array.isArray(bl) ? bl.map(([x, y]) => _annotMapInterval(x, y, m)).filter(Boolean).sort((p, q) => p[0] - q[0]) : bl);
+    const g = { ...f, chrom: chrom ?? f.chrom, start: iv[0], end: iv[1], blocks: mb(f.blocks), cdsBlocks: mb(f.cdsBlocks) };
+    if (g.blocks && !g.blocks.length) g.blocks = null;
+    if (flip) g.strand = f.strand === '+' ? '-' : f.strand === '-' ? '+' : f.strand;
+    return g;
+}
+
+const _annotSameFeature = (f, g) => !!g && f.start === g.start && f.end === g.end && f.strand === g.strand
+    && JSON.stringify(f.blocks || null) === JSON.stringify(g.blocks || null) && JSON.stringify(f.cdsBlocks || null) === JSON.stringify(g.cdsBlocks || null);
+
+// A column through the column edits since the basis (null: deleted)
+function _annotColThroughOps(c) {
+    for (const op of _annotColOps) {
+        if (c === null || c === undefined) return null;
+        c = op.rcW ? op.rcW - 1 - c : op.col(c);
+    }
+    return c ?? null;
+}
+const _annotOpsFlip = () => _annotColOps.filter(op => op.rcW).length % 2 === 1;
+
+// Residue map of one sequence through the column edits: exact (a deleted column takes its own residue, not one of
+// a run of equal letters). Null when the edits do not explain the new residues.
+function _annotResMapByOps(oldG, newG) {
+    if (!_annotColOps || !_annotColOps.length) return null;
+    const flip = _annotOpsFlip();
+    const colToRes = new Int32Array(newG.length).fill(-1);
+    let L = 0;
+    for (let c = 0; c < newG.length; c++) { const ch = newG[c]; if (ch !== '-' && ch !== '.') colToRes[c] = L++; }
+    const m = [];
+    let prev = -1, kept = 0;
+    for (let c = 0; c < oldG.length; c++) {
+        const ch = oldG[c];
+        if (ch === '-' || ch === '.') continue;
+        const c2 = _annotColThroughOps(c);
+        const j = c2 === null || c2 < 0 || c2 >= newG.length ? -1 : colToRes[c2];
+        if (j >= 0) {
+            if (prev >= 0 && (flip ? j >= prev : j <= prev)) return null;
+            prev = j; kept++;
+        }
+        m.push(j);
+    }
+    return kept === L ? { m: Int32Array.from(m), flip } : null;
+}
+
+// Residue map by comparing the residues: equal start and end kept, the changed middle maps 1:1 when its length is
+// unchanged (letters replaced), else is gone. Null when the two hardly share anything (another sequence).
+function _annotResMapByDiff(O, N) {
+    const lo = Math.min(O.length, N.length);
+    let p = 0;
+    while (p < lo && O[p] === N[p]) p++;
+    let s = 0;
+    while (s < lo - p && O[O.length - 1 - s] === N[N.length - 1 - s]) s++;
+    if (O.length === N.length) return { m: Int32Array.from({ length: O.length }, (_, i) => i), flip: false };
+    if (p + s < 0.5 * lo) return null;
+    const m = new Int32Array(O.length).fill(-1);
+    for (let i = 0; i < p; i++) m[i] = i;
+    for (let i = O.length - s; i < O.length; i++) m[i] = i - O.length + N.length;
+    return { m, flip: false };
+}
+
+const _annotRcMap = L => ({ m: Int32Array.from({ length: L }, (_, i) => L - 1 - i), flip: true });
+
+// Same columns, residues typed or deleted in place (Type tool, Delete, Backspace): residue to residue by column. Exact
+// where comparing the residues is not (two deletions far apart lost every feature between them).
+function _annotResMapByColumns(oldG, newG) {
+    if (oldG.length !== newG.length) return null;
+    const gap = ch => ch === '-' || ch === '.' || ch === undefined;
+    const m = [];
+    let k = 0, both = 0, nNew = 0;
+    for (let c = 0; c < oldG.length; c++) {
+        const o = !gap(oldG[c]), n = !gap(newG[c]);
+        if (o) m.push(n ? k : -1);
+        if (n) { k++; nNew++; }
+        if (o && n) both++;
+    }
+    return both >= 0.5 * Math.min(m.length, nNew) ? { m: Int32Array.from(m), flip: false } : null;
+}
+
+// The sequence a basis row is now: { si, ung } or null (deleted or no longer recognisable)
+function _annotFindRow(chrom, b) {
+    const si = _annotResolveChrom(chrom);
+    if (si >= 0 && si !== 'cols') return { si, ung: state.seqs[si].seq === b.gapped ? b.ungapped : _annotUngap(state.seqs[si].seq) };
+    // renamed away from the feature's name: the row with the same residues (or their reverse complement)
+    const rna = typeof alignmentIsRna === 'function' && alignmentIsRna();
+    const rc = typeof reverseComplement === 'function' ? reverseComplement(b.ungapped, rna) : null;
+    for (let i = 0; i < state.seqs.length; i++) {
+        const u = _annotUngap(state.seqs[i].seq);
+        if (u === b.ungapped || (rc && u === rc)) return { si: i, ung: u };
+    }
+    return null;
+}
+
+// Compare the annotation's basis with the alignment now. Returns { follow, keep, moved, dropped, rows, rc, cols }
+// (follow: the features moved with their residues; keep: same coordinates, basis refreshed), or null when nothing
+// the annotation uses has changed.
+function _annotDiffNow(a) {
+    const B = a.basis;
+    const width = state.seqs.reduce((m, q) => Math.max(m, q.seq.length), 0);
+    const perChrom = new Map();   // chrom -> { m, flip, chrom } | { rename } | 'cols'
+    let anyChange = width !== B.width;
+    const rna = typeof alignmentIsRna === 'function' && alignmentIsRna();
+    for (const [chrom, b] of B.rows) {
+        if (!b) continue;
+        const r = _annotFindRow(chrom, b);
+        if (!r) { anyChange = true; continue; }   // its sequence was deleted: the features wait (Undo brings it back)
+        const s = state.seqs[r.si];
+        if (s.seq === b.gapped && s.header === b.header) continue;
+        anyChange = true;
+        const rename = s.header !== b.header && _annotResolveChrom(chrom) !== r.si ? s.header : null;
+        if (r.ung === b.ungapped) { if (rename) perChrom.set(chrom, { rename }); continue; }
+        let map = _annotResMapByOps(b.gapped, s.seq);
+        if (!map && typeof reverseComplement === 'function' && r.ung === reverseComplement(b.ungapped, rna)) map = _annotRcMap(b.ungapped.length);
+        if (!map) map = _annotResMapByColumns(b.gapped, s.seq);
+        if (!map) map = _annotResMapByDiff(b.ungapped, r.ung);
+        if (!map) continue;
+        perChrom.set(chrom, { ...map, chrom: rename || (s.header !== b.header ? s.header : null) });
+    }
+    let colMap = null;
+    if (a.features.some(f => _annotResolveChrom(f.chrom) === 'cols') && _annotColOps && _annotColOps.length) {
+        const m = new Int32Array(B.width);
+        for (let c = 0; c < B.width; c++) { const c2 = _annotColThroughOps(c); m[c] = c2 === null || c2 < 0 || c2 >= width ? -1 : c2; }
+        colMap = { m, flip: _annotOpsFlip() };
+        anyChange = true;
+    }
+    if (!anyChange) return null;
+    const follow = [], keep = [];
+    let moved = 0, dropped = 0, rc = false;
+    const rows = new Set();
+    for (const f of a.features) {
+        const pc = _annotResolveChrom(f.chrom) === 'cols' ? colMap : perChrom.get(f.chrom);
+        if (!pc) { follow.push(f); keep.push(f); continue; }
+        if (pc.rename) { const g = { ...f, chrom: pc.rename }; follow.push(g); keep.push(g); continue; }
+        const g = _annotMapFeature(f, pc.m, pc.flip, pc.chrom || f.chrom);
+        keep.push(pc.chrom ? { ...f, chrom: pc.chrom } : f);
+        if (!g) { dropped++; rows.add(pc === colMap ? 'alignment columns' : (pc.chrom || f.chrom)); continue; }
+        follow.push(g);
+        if (!_annotSameFeature(f, g)) { moved++; if (pc.flip) rc = true; rows.add(pc === colMap ? 'alignment columns' : (pc.chrom || f.chrom)); }
+    }
+    return { follow: _annotWith(follow, a), keep: _annotWith(keep, a), moved, dropped, rows: [...rows], rc };
+}
+
+// Called before every placement of the track (_prepareAnnotLayout), and after an edit of one row in place.
+// True when state.annot changed.
+function _annotCheckEdits() {
+    const a = state.annot;
+    if (!a || !a.features.length || !state.seqs?.length) return false;
+    if (!a.basis || a.basis.load !== _annotLoadN) {   // first placement on this alignment
+        a.basis = _annotBasisFor(a.features);
+        _annotColOps = [];
+        return false;
+    }
+    if (!_annotColOps) _annotColOps = [];
+    const d = _annotDiffNow(a);
+    if (!d) { _annotColOps = []; return false; }
+    if (!d.moved && !d.dropped) {   // nothing moves (gaps changed, a rename): just place it on the alignment as it is
+        state.annot = d.follow;
+        _annotColOps = [];
+        _annotHidePrompt();
+        return true;
+    }
+    const mode = _annotFollowMode();
+    if (mode !== 'ask') {
+        state.annot = mode === 'always' ? d.follow : d.keep;
+        _annotColOps = [];
+        _annotHidePrompt();
+        if (mode === 'always') showMessageAfterRender(_annotMovedText(d), 3500);
+        return true;
+    }
+    _annotShowPrompt(a, d);
+    return false;
+}
+
+function _annotMovedText(d) {
+    const n = d.moved + d.dropped, w = d.rows.slice(0, 3).join(', ') + (d.rows.length > 3 ? ', ...' : '');
+    return `Annotation: ${n} feature${n === 1 ? '' : 's'} ${d.rc ? 'reverse-complemented' : 'moved'} with the residues (${w})`
+        + (d.dropped ? `; ${d.dropped} removed: their residues were deleted` : '');
+}
+
+function _annotHidePrompt() {
+    _annotPending = null;
+    document.getElementById('annotFollowBar')?.remove();
+}
+
+function _annotShowPrompt(a, d) {
+    _annotPending = { annot: a, follow: d.follow, keep: d.keep };
+    let bar = document.getElementById('annotFollowBar');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'annotFollowBar';
+        bar.setAttribute('role', 'alertdialog');
+        bar.innerHTML = '<span class="afb-text"></span>'
+            + '<button type="button" class="afb-follow"></button>'
+            + '<button type="button" class="afb-keep">Keep coordinates</button>'
+            + '<label class="afb-remember"><input type="checkbox"> remember</label>';
+        bar.querySelector('.afb-follow').addEventListener('click', () => _annotAnswer(true));
+        bar.querySelector('.afb-keep').addEventListener('click', () => _annotAnswer(false));
+        document.body.appendChild(bar);
+    }
+    const n = d.moved + d.dropped, w = d.rows.slice(0, 2).join(', ') + (d.rows.length > 2 ? ` and ${d.rows.length - 2} more` : '');
+    bar.querySelector('.afb-text').textContent = d.rc
+        ? `The edit reverse-complemented ${n} annotation feature${n === 1 ? '' : 's'} (${w}).`
+        : `The edit moved the residues under ${n} annotation feature${n === 1 ? '' : 's'} (${w})` + (d.dropped ? `; ${d.dropped} lost all ${d.dropped === 1 ? 'its' : 'their'} residues.` : '.');
+    bar.querySelector('.afb-follow').textContent = d.rc ? 'Reverse-complement the annotation' : 'Move the annotation with them';
+    bar.querySelector('.afb-follow').title = d.dropped ? `Features whose residues were all deleted are removed (${d.dropped})` : 'Coordinates, exons and strand follow the residues';
+    bar.querySelector('.afb-keep').title = 'Leave the feature coordinates as they are';
+}
+
+function _annotAnswer(follow) {
+    const p = _annotPending;
+    const bar = document.getElementById('annotFollowBar');
+    const remember = !!bar?.querySelector('.afb-remember input')?.checked;
+    _annotHidePrompt();
+    if (!p || state.annot !== p.annot) return;
+    if (remember) {
+        const s = el('annotFollowMode');
+        if (s) { s.value = follow ? 'always' : 'never'; try { localStorage.setItem('viewalign.annotFollowMode', s.value); } catch (e) {} }
+    }
+    state.annot = follow ? p.follow : p.keep;
+    _annotColOps = [];
+    renderAlignment();
+    if (follow) showMessage(`Annotation updated: ${state.annot.features.length} feature${state.annot.features.length === 1 ? '' : 's'}`, 2500);
+}
+
+// Undo / Redo: put back the annotation stored with the step, if it is the same loaded annotation (one loaded after
+// the step stays; it is then compared with the restored alignment like after any edit)
+function _annotFromHistory(saved) {
+    _annotHidePrompt();
+    const same = (saved?.lineage ?? 0) === (state.annot?.lineage ?? 0);
+    if (same && saved !== undefined) { state.annot = saved; _annotColOps = []; }
+    else _annotColOps = null;
+}
+
+// A row edited in place (Type tool, sequence editor) draws no whole alignment: check the annotation now
+let _annotCheckTimer = 0;
+function _annotCheckSoon() {
+    if (!state.annot || _annotCheckTimer) return;
+    _annotCheckTimer = setTimeout(() => {
+        _annotCheckTimer = 0;
+        if (_annotCheckEdits()) renderAlignment();
+    }, 0);
+}
+
+// ---- Editing features (right-click a feature; Annotation menu) ----
+
+function _annotCommit(features, label) {
+    if (!state.annot) return;
+    pushUndo('annotation');
+    const e = state.deletedHistory[state.deletedHistory.length - 1];
+    if (e) e.label = label;
+    state.annot = _annotWith(features);
+    _annotColOps = [];
+    renderAlignment();
+    showMessage(label, 2000);
+}
+
+function _annotReplaceFeature(f, g, label) {
+    const a = state.annot;
+    if (!a) return;
+    const i = a.features.indexOf(f);
+    if (i < 0) return;
+    const next = a.features.slice();
+    if (g) next[i] = g; else next.splice(i, 1);
+    _annotCommit(next, label);
+}
+
+// The residues (or, for '*', the columns) of the selection in feature d's coordinates: [s, e) or null
+function _annotSelectionRange(si) {
+    let lo = Infinity, hi = -1;
+    if (state.selectedColumns.size) for (const c of state.selectedColumns) { if (c < lo) lo = c; if (c > hi) hi = c; }
+    else if (state.selectedNucs.size) {
+        const set = si === 'cols' ? [...state.selectedNucs.values()].flatMap(s => [...s]) : [...(state.selectedNucs.get(si) || [])];
+        for (const c of set) { if (c < lo) lo = c; if (c > hi) hi = c; }
+    }
+    if (hi < 0) return null;
+    if (si === 'cols') return [lo, hi + 1];
+    const seq = state.seqs[si]?.seq || '';
+    let r = 0, a = -1, b = -1;
+    for (let c = 0; c < seq.length && c <= hi; c++) {
+        const ch = seq[c];
+        if (ch === '-' || ch === '.') continue;
+        if (c >= lo) { if (a < 0) a = r; b = r; }
+        r++;
+    }
+    return a < 0 ? null : [a, b + 1];
+}
+
+// A feature cut or stretched to [s, e): exons and the coding part are kept inside it; an edge moved past the end of
+// a single-block feature moves that block with it
+function _annotResized(f, s, e) {
+    const clip = bl => (Array.isArray(bl) ? bl.map(([x, y]) => [Math.max(s, x), Math.min(e, y)]).filter(([x, y]) => y > x) : bl);
+    let blocks = f.blocks && f.blocks.length > 1 ? clip(f.blocks) : null;
+    if (blocks && !blocks.length) blocks = null;
+    let cds = f.cdsBlocks;
+    if (Array.isArray(cds) && cds.length) {
+        const whole = cds.length === 1 && cds[0][0] === f.start && cds[0][1] === f.end;
+        cds = whole || !blocks ? (f.coding === false ? [] : [[s, e]]) : clip(cds);
+    }
+    return { ...f, start: s, end: e, blocks, cdsBlocks: cds };
+}
+
+function _annotEditBox(d, e0) {
+    const f = d.f;
+    closeContextMenu();
+    const back = document.createElement('div');
+    back.className = 'blast-modal-backdrop annot-edit-dialog';
+    const len = d.seqIndex === 'cols' ? null : _annotUngap(state.seqs[d.seqIndex]?.seq || '').length;
+    back.innerHTML = `<div class="annot-edit-box" role="dialog" aria-label="Edit feature">
+        <div class="aeb-title">Edit feature</div>
+        <label>Name <input type="text" class="aeb-name"></label>
+        <div class="aeb-pos"><label>Start <input type="text" inputmode="numeric" class="aeb-start" autocomplete="off"></label>
+        <label>End <input type="text" inputmode="numeric" class="aeb-end" autocomplete="off"></label>
+        <label>Strand <select class="aeb-strand"><option value="+">+</option><option value="-">&minus;</option><option value="">none</option></select></label></div>
+        <div class="aeb-note"></div>
+        <div class="aeb-buttons"><button type="button" class="aeb-cancel">Cancel</button><button type="button" class="aeb-ok">Apply</button></div></div>`;
+    const q = s => back.querySelector(s);
+    q('.aeb-name').value = f.name || '';
+    q('.aeb-start').value = f.start + 1;
+    q('.aeb-end').value = f.end;
+    q('.aeb-strand').value = f.strand || '';
+    q('.aeb-note').textContent = d.seqIndex === 'cols'
+        ? 'Alignment columns, 1-based, end included.'
+        : `Residues of ${state.seqs[d.seqIndex]?.header} (1-${(len || 0).toLocaleString()}), 1-based, end included.`;
+    const close = () => back.remove();
+    const ok = () => {
+        const num = v => (/^\s*\d[\d,]*\s*$/.test(v) ? parseInt(v.replace(/[,\s]/g, ''), 10) : NaN);
+        const s = num(q('.aeb-start').value) - 1, e = num(q('.aeb-end').value);
+        const max = d.seqIndex === 'cols' ? state.seqs.reduce((m, x) => Math.max(m, x.seq.length), 0) : len;
+        if (!(s >= 0) || !(e > s) || e > max) { q('.aeb-note').textContent = `Start and end must be within 1-${max.toLocaleString()}, start not after end.`; q('.aeb-note').classList.add('bad'); return; }
+        let g = s !== f.start || e !== f.end ? _annotResized(f, s, e) : { ...f };
+        g.name = q('.aeb-name').value.trim() || f.name;
+        g.strand = q('.aeb-strand').value;
+        close();
+        if (g.name === f.name && g.strand === f.strand && _annotSameFeature(f, g)) return;
+        _annotReplaceFeature(f, g, `Edited feature ${g.name}`);
+    };
+    q('.aeb-ok').addEventListener('click', ok);
+    q('.aeb-cancel').addEventListener('click', close);
+    back.addEventListener('mousedown', ev => { if (ev.target === back) close(); });
+    back.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } else if (ev.key === 'Enter') { ev.preventDefault(); ok(); } });
+    document.body.appendChild(back);
+    q('.aeb-start').focus();
+    q('.aeb-start').select();
+}
+
+// Right-click on a feature of the track (Full / Block / Canvas)
+function showAnnotFeatureMenu(e, d) {
+    closeContextMenu();
+    hideTooltip();
+    const f = d.f;
+    contextMenu = document.createElement('div');
+    contextMenu.className = 'context-menu annot-feature-menu';
+    contextMenu.style.visibility = 'hidden';
+    contextMenu.style.left = `${e.pageX}px`;
+    contextMenu.style.top = `${e.pageY}px`;
+    const head = document.createElement('div');
+    head.className = 'context-menu-title';
+    head.textContent = `${f.name}: ${(f.start + 1).toLocaleString()}-${f.end.toLocaleString()}${f.strand ? ' (' + f.strand + ')' : ''}`;
+    contextMenu.appendChild(head);
+    const item = (text, fn, title, disabled) => {
+        const it = document.createElement('div');
+        it.textContent = text;
+        if (title) it.title = title;
+        if (disabled) it.classList.add('disabled');
+        else it.addEventListener('click', () => { closeContextMenu(); fn(); });
+        contextMenu.appendChild(it);
+    };
+    const sep = () => { const s = document.createElement('div'); s.style.borderTop = '1px solid #ccc'; s.style.margin = '4px 0'; contextMenu.appendChild(s); };
+    item('Select its columns', () => _annotSelectFeature(d.id, false));
+    sep();
+    item('Edit name, edges, strand...', () => _annotEditBox(d, e));
+    const sel = _annotSelectionRange(d.seqIndex);
+    item('Set edges to the selection', () => {
+        const g = _annotResized(f, sel[0], sel[1]);
+        _annotReplaceFeature(f, g, `Feature ${f.name}: ${(sel[0] + 1).toLocaleString()}-${sel[1].toLocaleString()}`);
+    }, sel ? `${d.seqIndex === 'cols' ? 'Columns' : 'Residues'} ${(sel[0] + 1).toLocaleString()}-${sel[1].toLocaleString()}`
+        : 'Select columns or residues first (on this sequence)', !sel);
+    item('Flip strand', () => _annotReplaceFeature(f, { ...f, strand: f.strand === '+' ? '-' : f.strand === '-' ? '+' : '+' }, `Feature ${f.name}: strand flipped`));
+    sep();
+    item('Delete feature', () => _annotReplaceFeature(f, null, `Deleted feature ${f.name}`));
+    document.body.appendChild(contextMenu);
+    const r = contextMenu.getBoundingClientRect();
+    if (r.bottom > innerHeight) contextMenu.style.top = `${Math.max(0, e.pageY - r.height)}px`;
+    if (r.right > innerWidth) contextMenu.style.left = `${Math.max(0, e.pageX - r.width)}px`;
+    contextMenu.style.visibility = 'visible';
+    setTimeout(() => {
+        if (!contextMenu) return;
+        _ctxOutsideHandler = ev => { if (contextMenu && !contextMenu.contains(ev.target)) closeContextMenu(); };
+        document.addEventListener('click', _ctxOutsideHandler);
+    }, 0);
+}
+
+// Annotation menu: a feature from the selection. Residues selected in one sequence: a feature on it; else columns
+// (on '*', the alignment columns).
+function addAnnotFeatureFromSelection() {
+    const rows = [...state.selectedNucs.keys()].filter(r => r >= 0);
+    let si = 'cols', chrom = '*';
+    if (!state.selectedColumns.size && rows.length === 1) { si = rows[0]; chrom = state.seqs[si].header; }
+    else if (!state.selectedColumns.size && rows.length > 1) { showMessage('Select residues in one sequence, or columns, to make a feature.', 3500); return; }
+    const r = _annotSelectionRange(si);
+    if (!r) { showMessage('Select columns, or residues in one sequence, to make a feature.', 3500); return; }
+    const n = (state.annot?.features.length || 0) + 1;
+    const f = { chrom, start: r[0], end: r[1], name: `feature_${n}`, score: null, strand: '+', color: null, desc: '',
+        blocks: null, coding: true, cdsBlocks: [[r[0], r[1]]], codonStart: 1 };
+    if (!state.annot) {
+        state.annot = { text: '', sourceName: 'edited', trackName: 'annotation', features: [], skippedLines: 0, lineage: ++_annotLineageN };
+        state.annot.basis = _annotBasisFor([]);
+    }
+    _annotCommit([...state.annot.features, f], `Added ${f.name} (${si === 'cols' ? 'columns' : chrom} ${(r[0] + 1).toLocaleString()}-${r[1].toLocaleString()})`);
+}
+
+function saveAnnotationBed() {
+    const a = state.annot;
+    if (!a || !a.features.length) { showMessage('No annotation to save.', 2500); return; }
+    const text = _annotToBed(a.trackName, a.features);
+    const name = String(a.sourceName || 'annotation').replace(/\.(bed|txt|tsv)$/i, '').replace(/[^\w.-]+/g, '_') + '.bed';
+    const blob = new Blob([text], { type: 'text/plain' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    showMessage(`Saved ${name}: ${a.features.length} feature${a.features.length === 1 ? '' : 's'}`, 2500);
 }
 
 function loadAnnotationFromUrl(u) {
@@ -9752,6 +10275,8 @@ function updateAnnotPanel() {
     const a = state.annot;
     const clearBtn = el('annotClearButton');
     if (clearBtn) clearBtn.disabled = !a;
+    const saveBtn = el('annotSaveButton');
+    if (saveBtn) saveBtn.disabled = !a || !a.features.length;
     if (!a) {
         st.textContent = 'No annotation loaded. BED columns: sequence name (as in the alignment, or * for alignment columns), start, end, name, score, strand, ., ., itemRgb; a 13th column is shown in the tooltip.';
         return;
@@ -9804,6 +10329,14 @@ function initAnnotationPanel() {
     if (clr && !clr._annotBound) {
         clr._annotBound = true;
         clr.addEventListener('click', clearAnnotation);
+    }
+    const add = el('annotAddButton'), save = el('annotSaveButton'), mode = el('annotFollowMode');
+    if (add && !add._annotBound) { add._annotBound = true; add.addEventListener('click', addAnnotFeatureFromSelection); }
+    if (save && !save._annotBound) { save._annotBound = true; save.addEventListener('click', saveAnnotationBed); }
+    if (mode && !mode._annotBound) {
+        mode._annotBound = true;
+        try { const v = localStorage.getItem('viewalign.annotFollowMode'); if (v) mode.value = v; } catch (e) {}
+        mode.addEventListener('change', () => { try { localStorage.setItem('viewalign.annotFollowMode', mode.value); } catch (e) {} });
     }
     updateAnnotPanel();
 }
@@ -15927,6 +16460,8 @@ async function parseAndRender(isFromDrop = false) {
         state._codonData = null;
         state._columnConservationScores = null;
         state._columnConservationCache = null;
+        _annotLoadN++;   // a new alignment: the annotation is placed afresh (no edit to follow)
+        _annotHidePrompt();
         _annotFromGenBank(parsed);
 
         updateNameLengthSliderRange();
@@ -17682,7 +18217,8 @@ function pushUndo(type) {
         seqs: _undoSnapshotSeqs(),
         selectedRows: new Set(state.selectedRows),
         selectedColumns: new Set(state.selectedColumns),
-        selectedNucs: _copySelectedNucs()
+        selectedNucs: _copySelectedNucs(),
+        annot: state.annot   // an edit can move the annotation's features (annotation follows edits)
     });
     // Clear redo stack whenever a new action is performed
     state.redoHistory = [];
@@ -17744,10 +18280,12 @@ function pushUndoRowPatch(type, rowIndex, beforeSeq, afterSeq, beforeWidth, afte
         afterWidth,
         selectedRows: new Set(state.selectedRows),
         selectedColumns: new Set(state.selectedColumns),
-        selectedNucs: _copySelectedNucs()
+        selectedNucs: _copySelectedNucs(),
+        annot: state.annot
     });
     state.redoHistory = [];
     _trimUndoHistory();
+    _annotCheckSoon();   // typed or deleted residues can move features on this row
 }
 
 // Restore the alignment to a known column count. Only all-gap trailing columns are
@@ -17847,8 +18385,12 @@ function undoDelete(quiet) {
     const last = state.deletedHistory.pop();
     if (last.patchType === 'row-seq') {
         state.redoHistory.push(last);
+        const annotNow = state.annot;
+        last.annotAfter = annotNow;
+        if ('annot' in last) _annotFromHistory(last.annot);
         if (applyRowSeqPatch(last, false, quiet)) {
             state.lastAction = null;
+            if (!quiet && state.annot !== annotNow) renderAlignment();   // the row was patched in place; the track was not
             if (!quiet) showMessage(`Undo: ${undoEntryLabel(last)}`, 2000);
         }
         return;
@@ -17863,13 +18405,15 @@ function undoDelete(quiet) {
         groupOrder: state.clusterResults?.clusters ? state.clusterResults.clusters.slice() : null,
         selectedRows: new Set(state.selectedRows),
         selectedColumns: new Set(state.selectedColumns),
-        selectedNucs: _copySelectedNucs()
+        selectedNucs: _copySelectedNucs(),
+        annot: state.annot
     };
     if (last.colStateBefore) redoEntry.colStateAfter = _snapshotColumnState();
     state.redoHistory.push(redoEntry);
     const namesBeforeUndo = new Set(state.seqs.map(q => q.header));
     const nameCountsBeforeUndo = new Map(); for (const q of state.seqs) nameCountsBeforeUndo.set(q.header, (nameCountsBeforeUndo.get(q.header) || 0) + 1);
     state.seqs = _undoRestoreSeqs(last.seqs);
+    if ('annot' in last) _annotFromHistory(last.annot);
     if (typeof _statsInvalidate === 'function') _statsInvalidate(false);
     _restoreNameColours(last.colours, namesBeforeUndo, nameCountsBeforeUndo);
     _restoreGroupOrder(last.groupOrder);
@@ -17895,7 +18439,10 @@ function redoAction(quiet) {
     const next = state.redoHistory.pop();
     if (next.patchType === 'row-seq') {
         state.deletedHistory.push(next);
+        const annotNow = state.annot;
+        if ('annotAfter' in next) _annotFromHistory(next.annotAfter);
         if (applyRowSeqPatch(next, true, quiet)) {
+            if (!quiet && state.annot !== annotNow) renderAlignment();
             state.lastAction = null;
             if (!quiet) showMessage(`Redo: ${undoEntryLabel(next)}`, 2000);
         }
@@ -17908,7 +18455,8 @@ function redoAction(quiet) {
         seqs: _undoSnapshotSeqs(),
         selectedRows: new Set(state.selectedRows),
         selectedColumns: new Set(state.selectedColumns),
-        selectedNucs: _copySelectedNucs()
+        selectedNucs: _copySelectedNucs(),
+        annot: state.annot
     };
     if (next.colStateAfter) undoEntry.colStateBefore = _snapshotColumnState();
     undoEntry.colours = colourState?.mappings ? new Map(colourState.mappings) : null;
@@ -17917,6 +18465,7 @@ function redoAction(quiet) {
     const namesBeforeRedo = new Set(state.seqs.map(q => q.header));
     const nameCountsBeforeRedo = new Map(); for (const q of state.seqs) nameCountsBeforeRedo.set(q.header, (nameCountsBeforeRedo.get(q.header) || 0) + 1);
     state.seqs = _undoRestoreSeqs(next.seqs);
+    if ('annot' in next) _annotFromHistory(next.annot);
     if (typeof _statsInvalidate === 'function') _statsInvalidate(false);
     _restoreNameColours(next.colours, namesBeforeRedo, nameCountsBeforeRedo);
     _restoreGroupOrder(next.groupOrder);
@@ -21071,6 +21620,8 @@ function reverseComplementSequences(indices) {
         return;
     }
     pushUndo('revcomp');
+    // every row: the alignment columns turn round too (features on '*' columns follow)
+    if (targets.length === state.seqs.length) _annotNoteColOp({ rcW: state.seqs.reduce((m, q) => Math.max(m, q.seq.length), 0) });
     const rnaAln = alignmentIsRna();
     for (const i of targets) {
         const seqObj = state.seqs[i];
@@ -28683,6 +29234,7 @@ function seqEditApply() {
 // Names shown in the Undo / Redo history lists and messages. Entries carry the internal
 // action type; typing and drag edits also carry their own label.
 const UNDO_TYPE_LABELS = {
+    annotation: 'Edit annotation',
     'tsd-unmark-lowercase': 'Undo TSD lower case',
     'trim': 'Hard trim', 'undo-trim': 'Undo trim',
     'order': 'Reorder rows', 'reorder': 'Reorder rows', 'rename': 'Rename', 'delete': 'Delete sequences',

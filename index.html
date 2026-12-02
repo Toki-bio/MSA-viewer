@@ -13,7 +13,7 @@
     <meta property="og:image" content="https://toki-bio.github.io/MSA-viewer/img/interface-layout.png">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://toki-bio.github.io/MSA-viewer/">
-    <link rel="stylesheet" href="styles.css?v=211">
+    <link rel="stylesheet" href="styles.css?v=213">
     <!-- MAFFT WASM alignment (runs locally in browser) -->
     <script src="disttbfast.js"></script>
     <script src="mafft-wasm.js"></script>
@@ -357,6 +357,18 @@
                         <div class="slider-container">
                             <input type="text" id="annotUrlInput" placeholder="BED URL" style="flex:1 1 auto;min-width:0;font-size:10px;" title="URL of a BED file (also ?bed=<url> in the page address)">
                             <button id="annotUrlButton" title="Load the BED file at this URL">Load URL</button>
+                        </div>
+                        <div class="slider-container">
+                            <button id="annotAddButton" title="A new feature on the selected columns, or on the residues selected in one sequence. Right-click a feature to edit or delete it">Add feature</button>
+                            <button id="annotSaveButton" title="Save the annotation, with your edits, as a BED file" disabled>Save BED</button>
+                        </div>
+                        <div class="slider-container">
+                            <label for="annotFollowMode" style="font-size:12px;" title="When an edit (RevComp, deleting or inserting columns, trimming, typing residues) moves the residues under features">After edits</label>
+                            <select id="annotFollowMode" title="When an edit (RevComp, deleting or inserting columns, trimming, typing residues) moves the residues under features: ask, move the features with their residues, or keep their coordinates">
+                                <option value="ask">Ask</option>
+                                <option value="always">Move features</option>
+                                <option value="never">Keep coordinates</option>
+                            </select>
                         </div>
                         <div id="annotStatus" style="font-size:10px;color:#555;line-height:1.3;white-space:normal;max-width:260px;"></div>
                     </div>
@@ -1517,7 +1529,7 @@ B: -</pre>
     <script src="genome-view.js?v=6"></script>
     <script src="a11y.js?v=3"></script>
     <script src="tree-draw.js?v=179"></script>
-    <script src="finder.js?v=4"></script>
+    <script src="finder.js?v=5"></script>
     <script src="block-mask.js?v=2"></script>
     <script src="block-bicluster.js?v=19"></script>
     <script>

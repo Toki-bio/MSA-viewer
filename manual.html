@@ -400,7 +400,7 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     <tr><td><strong>Shade</strong></td><td>Black/Dark/Light conservation shading thresholds and colours, and the All/Non-Gap conservation calculation mode (§5.3)</td></tr>
     <tr><td><strong>Display</strong></td><td>View mode, zoom, name length and Sticky names, codon toggle, variable sites filter with percentage threshold and breakpoint markers, letter case and colour scheme</td></tr>
     <tr><td><strong>Consensus</strong></td><td>Consensus line settings, group consensus computation</td></tr>
-    <tr><td><strong>Annotation</strong></td><td>BED annotation track: load from file or URL, show/hide, clear (§6.4)</td></tr>
+    <tr><td><strong>Annotation</strong></td><td>BED annotation track: load from file or URL, show/hide, clear, add and edit features, save as BED, what edits do to it (§6.4)</td></tr>
     <tr><td><strong>Clustering</strong></td><td>Trim ends, k-mer groups, diagnostic SNP groups, 2D rectangles</td></tr>
     <tr><td><strong>Search</strong></td><td>Motif search with regex and mismatch support, restriction sites</td></tr>
     <tr><td><strong>Colour Names</strong></td><td>Colour sequence labels by name pattern or name similarity; sort by colour</td></tr>
@@ -1672,6 +1672,26 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     the menu's status line. The track is not drawn while <em>Variable sites only</em>
     hides columns (in any view). With Codon analysis on, the CDS features of the
     track set the reading frame and strand of each gene (<a href="#di-codons">5.4</a>).
+  </p>
+  <p>
+    <strong>Editing features.</strong> Right-click a feature (Full, Block or Canvas): <em>Select its columns</em>,
+    <em>Edit name, edges, strand...</em> (1-based, end included, on the feature's sequence or, for <code>*</code>, on the
+    alignment columns), <em>Set edges to the selection</em> (the selected columns, or the residues selected on that
+    sequence), <em>Flip strand</em>, <em>Delete feature</em>. <strong>Add feature</strong> in the menu makes a feature
+    from the selected columns, or from residues selected in one sequence. <strong>Save BED</strong> saves the track with
+    your edits. Every edit is a step of Undo.
+  </p>
+  <p>
+    <strong>After edits.</strong> Gap edits never move a feature: its coordinates are on the ungapped sequence. Edits
+    that change the residues under features do: <em>RevComp</em> of an annotated sequence (its features are mirrored and
+    change strand; RevComp of every row also turns features on <code>*</code> columns round), deleting columns or a hard
+    trim (features lose those residues, a feature left with none is removed), inserting a gap column (features on
+    <code>*</code> columns move right), and residues typed or deleted with the Type tool. A bar then asks
+    <em>Move the annotation with them</em> (or <em>Reverse-complement the annotation</em>) or <em>Keep coordinates</em>.
+    The menu's <strong>After edits</strong> sets it once: Ask, Move features, Keep coordinates (<em>remember</em> on the
+    bar sets it too). A renamed sequence, also RevComp's <code>rc_</code> name, keeps its features without asking.
+    Undo puts the annotation back with the alignment. A realignment keeps the residues, so features on a sequence stay
+    right; features on <code>*</code> columns cannot follow a realignment.
   </p>
 </section>
 

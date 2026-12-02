@@ -217,6 +217,15 @@
     if (isOpen) return;
     isOpen = true;
     items = collect();
+    // the collapsed field opens below its icon (styles.css): keep it inside the window (a phone put it off the left edge)
+    input.style.removeProperty('--finder-shift');
+    input.style.removeProperty('--finder-top');
+    var box = input.parentNode.getBoundingClientRect(), bar = document.getElementById('controls');
+    if (bar && getComputedStyle(input).position === 'absolute') {
+      input.style.setProperty('--finder-top', Math.round(bar.getBoundingClientRect().bottom - box.top + 4) + 'px');
+    }
+    var r0 = input.getBoundingClientRect();
+    if (r0.left < 8) { input.style.setProperty('--finder-shift', Math.round(r0.left - 8) + 'px'); }
     var r = input.getBoundingClientRect(), w = Math.min(460, window.innerWidth - 16);
     panel.style.width = w + 'px';
     panel.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';

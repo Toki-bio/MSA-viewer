@@ -19634,6 +19634,199 @@ check('Phone: a one-finger swipe pans Canvas and Canvas Block; a tap does not', 
   } finally { await b.close().catch(() => {}); }
 });
 
+// ---- Find a function, collapsed (owner, 2026-12-02: "when find function field is up it overlaps other interface") ----
+// Up to 1600 px wide the finder is an icon; on focus it widened in place over its neighbours (Keys, Actions, the
+// header info), hiding them while it was open. Open, it must cover no toolbar control, and its list must still
+// sit right under it.
+check('Find a function: open on a narrow screen it covers no toolbar control', async (page) => {
+  const out = {};
+  for (const w of [1366, 1536, 390]) {
+    await page.setViewportSize({ width: w, height: 800 });
+    await page.waitForTimeout(300);
+    await page.click('#finderInput');
+    await page.keyboard.type('rev');
+    await page.waitForTimeout(400);
+    out[w] = await page.evaluate(() => {
+      const inp = document.getElementById('finderInput').getBoundingClientRect();
+      const hits = [];
+      const sel = '#controls .section-header, .mode-row button, .mode-row input, .mode-row select, #headerInfoPanel, #headerInfoPanel *';
+      for (const el of document.querySelectorAll(sel)) {
+        if (!el.getClientRects().length || el.closest('#finderBox')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) continue;
+        const ox = Math.min(inp.right, r.right) - Math.max(inp.left, r.left), oy = Math.min(inp.bottom, r.bottom) - Math.max(inp.top, r.top);
+        if (ox > 1 && oy > 1) hits.push((el.id || el.textContent || el.className).toString().trim().slice(0, 24));
+      }
+      const p = document.getElementById('finderPanel');
+      const pr = p && !p.hidden ? p.getBoundingClientRect() : null;
+      return { inp: [Math.round(inp.left), Math.round(inp.top), Math.round(inp.width)], hits: hits.slice(0, 6), panelGap: pr ? Math.round(pr.top - inp.bottom) : null, inView: inp.left >= 0 && inp.right <= innerWidth };
+    });
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 790);
+  }
+  const pass = Object.values(out).every(o => !o.hits.length && o.inView && o.panelGap !== null && o.panelGap >= 0 && o.panelGap < 12 && o.inp[2] >= 140);
+  return { pass, detail: JSON.stringify(out) };
+});
+
+// ---- Annotation follows edits (owner, 2026-12-01: "when editing alignment - for example, doing reverse complement,
+// annotation track stays ... same for column deletions or insertions") ----
+// The features kept their coordinates through RevComp and column edits, so they then sat over other residues. Now an
+// edit that moves the residues under features asks (Annotation > After edits): move them with the residues, or keep
+// the coordinates. Undo puts the annotation back with the alignment.
+const _AF_FASTA = '>seq1\nACGTACGTAA-CCGGTTAACC-GGTT\n>seq2\nACGTACGTAAACCGGTTAACCAGGTT\n';
+const _AF_BED = 'seq1\t2\t8\tgeneA\t0\t+\nseq1\t12\t16\tgeneB\t0\t-\n*\t5\t9\tcolF\t0\t+\n';
+async function _afLoad(page, mode = 'full') {
+  await loadFasta(page, _AF_FASTA);
+  await setMode(page, mode);
+  await page.evaluate(bed => { localStorage.removeItem('viewalign.annotFollowMode'); document.getElementById('annotFollowMode').value = 'ask'; setAnnotation(bed, 't.bed'); }, _AF_BED);
+  await page.waitForTimeout(150);
+}
+const _afFeats = page => page.evaluate(() => state.annot.features.map(f => `${f.name}:${f.chrom}:${f.start}-${f.end}${f.strand}`).join(' '));
+const _afBar = page => page.evaluate(() => { const b = document.getElementById('annotFollowBar'); return b ? b.querySelector('.afb-text').textContent : null; });
+
+check('Annotation follows edits: RevComp of the annotated sequence asks, flips the features, Undo and Redo follow', async (page) => {
+  await _afLoad(page);
+  const before = await _afFeats(page);
+  await page.evaluate(() => reverseComplementSequences([0]));
+  await page.waitForTimeout(150);
+  const bar = await _afBar(page);
+  await page.click('#annotFollowBar .afb-follow');
+  await page.waitForTimeout(150);
+  const after = await _afFeats(page);
+  // the track shows geneA over the same residues: original columns 2-7, turned round in a 26-column row = 18-23
+  const cols = await page.evaluate(() => { const d = state._annotLayout.feats.find(q => q.f.name === 'geneA'); return [d.cs, d.ce, state.seqs[0].header]; });
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(150);
+  const undone = await _afFeats(page);
+  const barAfterUndo = await _afBar(page);
+  await page.keyboard.press('Control+y'); await page.waitForTimeout(150);
+  const redone = await _afFeats(page);
+  const pass = !!bar && /reverse-complemented 2/.test(bar)
+    && after === 'geneA:rc_seq1:16-22- geneB:rc_seq1:8-12+ colF:*:5-9+'
+    && cols[0] === 18 && cols[1] === 23 && cols[2] === 'rc_seq1'
+    && undone === before && barAfterUndo === null && redone === after;
+  return { pass, detail: JSON.stringify({ bar, before, after, cols, undone, barAfterUndo, redone }) };
+});
+
+check('Annotation follows edits: deleting columns moves features on the sequence and on alignment columns; Keep leaves them', async (page) => {
+  const out = {};
+  for (const mode of ['full', 'canvas']) {
+    await _afLoad(page, mode);
+    await page.evaluate(() => { state.selectedColumns = new Set([3, 4]); deleteSelectedColumns(true); });
+    await page.waitForTimeout(150);
+    out[mode + 'Bar'] = await _afBar(page);
+    await page.click('#annotFollowBar .afb-follow'); await page.waitForTimeout(150);
+    out[mode] = await _afFeats(page);
+  }
+  await _afLoad(page);
+  await page.evaluate(() => { state.selectedColumns = new Set([3, 4]); deleteSelectedColumns(true); });
+  await page.waitForTimeout(150);
+  await page.click('#annotFollowBar .afb-keep'); await page.waitForTimeout(150);
+  out.keep = await _afFeats(page);
+  out.keepBar = await _afBar(page);
+  const want = 'geneA:seq1:2-6+ geneB:seq1:10-14- colF:*:3-7+';
+  const pass = /moved the residues under 3/.test(out.fullBar || '') && out.full === want && out.canvas === want
+    && out.keep === 'geneA:seq1:2-8+ geneB:seq1:12-16- colF:*:5-9+' && out.keepBar === null;
+  return { pass, detail: JSON.stringify(out) };
+});
+
+check('Annotation follows edits: a gap column, a rename, a hard trim, and After edits = Move features', async (page) => {
+  const out = {};
+  await _afLoad(page);
+  // a gap column at column 1: only the alignment-column feature moves
+  await page.evaluate(() => { state.selectedColumns = new Set([1]); insertGapColumn(); });
+  await page.waitForTimeout(150);
+  out.insBar = await _afBar(page);
+  await page.click('#annotFollowBar .afb-follow'); await page.waitForTimeout(150);
+  out.ins = await _afFeats(page);
+  // a rename: the features stay on the sequence, no question
+  await page.evaluate(() => { pushUndo('rename'); state.seqs[0] = { ...state.seqs[0], header: 'renamed', fullHeader: 'renamed' }; renderAlignment(); });
+  await page.waitForTimeout(150);
+  out.renBar = await _afBar(page);
+  out.ren = await _afFeats(page);
+  out.renPlaced = await page.evaluate(() => state._annotReport.placed);
+  // Move features: no question
+  await page.click('.section-header[data-section="annotation"]');
+  await page.selectOption('#annotFollowMode', 'always');
+  await page.click('.section-header[data-section="annotation"]');
+  await page.evaluate(() => { state.trimBoundaries = { leftTrimEnd: 1, rightTrimStart: 24 }; document.querySelector('input[name="trimMode"][value="hard"]').checked = true; executeTrimming(); });
+  await page.waitForTimeout(400);
+  out.trimBar = await _afBar(page);
+  out.trim = await _afFeats(page);
+  await page.evaluate(() => { const m = document.getElementById('annotFollowMode'); m.value = 'ask'; m.dispatchEvent(new Event('change')); });
+  const pass = /under 1 annotation feature \(alignment columns\)/.test(out.insBar || '') && out.ins === 'geneA:seq1:2-8+ geneB:seq1:12-16- colF:*:6-10+'
+    && out.renBar === null && out.ren === 'geneA:renamed:2-8+ geneB:renamed:12-16- colF:*:6-10+' && out.renPlaced === 3
+    && out.trimBar === null && out.trim === 'geneA:renamed:1-7+ geneB:renamed:11-15- colF:*:4-8+';
+  return { pass, detail: JSON.stringify(out) };
+});
+
+// Right-click a feature to edit it (owner, 2026-12-01: "right click on annotation may enable editing the annotation
+// (delete, adjust edges)"). Right-click on the track used to give the browser's own menu (Full) or nothing (Canvas).
+check('Annotation: right-click a feature to delete it, edit its edges, or set them to the selection (Full and Canvas)', async (page) => {
+  const out = {};
+  for (const mode of ['full', 'canvas']) {
+    await _afLoad(page, mode);
+    const at = async name => page.evaluate(n => {
+      const d = state._annotLayout.feats.find(q => q.f.name === n);
+      if (isCanvasMode()) {
+        const m = _canvasState.metrics, r = _canvasState.canvas.getBoundingClientRect();
+        return { x: r.left + m.nameW + (d.cs + 0.5) * m.charW - _canvasState.offsetX, y: r.top + (d.lane + 0.5) * m.charH };
+      }
+      const el = document.querySelector(`.annot-feat[data-fi="${d.id}"]`).getBoundingClientRect();
+      return { x: el.left + 3, y: el.top + el.height / 2 };
+    }, name);
+    let p = await at('geneB');
+    await page.mouse.click(p.x, p.y, { button: 'right' });
+    await page.waitForTimeout(150);
+    out[mode + 'Menu'] = await page.evaluate(() => [...document.querySelectorAll('.annot-feature-menu > div')].map(d => d.textContent).join('|'));
+    await page.click('.annot-feature-menu >> text=Delete feature'); await page.waitForTimeout(150);
+    out[mode + 'Del'] = await _afFeats(page);
+    p = await at('geneA');
+    await page.mouse.click(p.x, p.y, { button: 'right' }); await page.waitForTimeout(150);
+    await page.click('.annot-feature-menu >> text=Edit name, edges, strand...'); await page.waitForTimeout(150);
+    await page.fill('.aeb-start', '2'); await page.fill('.aeb-end', '10'); await page.fill('.aeb-name', 'geneA2');
+    await page.click('.aeb-ok'); await page.waitForTimeout(150);
+    out[mode + 'Edit'] = await _afFeats(page);
+    // set edges to the selected residues of seq1: columns 12-16 are residues 12-16 (1-based 12..16 -> [11,16))
+    await page.evaluate(() => { state.selectedColumns = new Set([12, 13, 14, 15, 16]); });
+    p = await at('geneA2');
+    await page.mouse.click(p.x, p.y, { button: 'right' }); await page.waitForTimeout(150);
+    await page.click('.annot-feature-menu >> text=Set edges to the selection'); await page.waitForTimeout(150);
+    out[mode + 'Sel'] = await _afFeats(page);
+    await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
+    await page.waitForTimeout(150);
+    out[mode + 'Undo'] = await _afFeats(page);
+  }
+  const ok = m => /Delete feature/.test(out[m + 'Menu'] || '') && out[m + 'Del'] === 'geneA:seq1:2-8+ colF:*:5-9+'
+    && out[m + 'Edit'] === 'geneA2:seq1:1-10+ colF:*:5-9+' && out[m + 'Sel'] === 'geneA2:seq1:11-16+ colF:*:5-9+'
+    && out[m + 'Undo'] === 'geneA:seq1:2-8+ geneB:seq1:12-16- colF:*:5-9+';
+  return { pass: ok('full') && ok('canvas'), detail: JSON.stringify(out) };
+});
+
+// Typed edits patch one row in place (Type tool: Delete, Backspace, a letter over a gap). Two deletions far apart,
+// answered once: comparing the residues alone marked everything between them as changed and cut geneA to 1 bp;
+// residue to residue by column keeps it. The BED text snapshots keep must match the moved features.
+check('Annotation follows edits: two residues deleted with the Type tool (Canvas), then the saved BED matches', async (page) => {
+  await _afLoad(page, 'canvas');
+  await page.evaluate(() => { state.editModeActive = true; state.editTool = 'residue'; renderAlignment(); });
+  await page.waitForTimeout(300);
+  const cell = col => page.evaluate(c => { const r = _canvasState.canvas.getBoundingClientRect(), m = _canvasState.metrics;
+    return { x: r.left + m.nameW + (c + 0.5) * m.charW - _canvasState.offsetX, y: r.top + m.headerH + 0.5 * _canvasState.rowPitch }; }, col);
+  let p = await cell(3); await page.mouse.click(p.x, p.y); await page.waitForTimeout(150);
+  await page.keyboard.press('Delete'); await page.waitForTimeout(200);
+  const bar1 = await _afBar(page);
+  p = await cell(13); await page.mouse.click(p.x, p.y); await page.waitForTimeout(150);
+  await page.keyboard.press('Delete'); await page.waitForTimeout(200);
+  const row = await page.evaluate(() => state.seqs[0].seq);
+  await page.click('#annotFollowBar .afb-follow'); await page.waitForTimeout(200);
+  const feats = await _afFeats(page);
+  const bed = await page.evaluate(() => { state.editModeActive = false; state.editCell = null;
+    const back = parseBedText(state.annot.text).features.map(f => `${f.name}:${f.chrom}:${f.start}-${f.end}${f.strand}`).join(' ');
+    return back; });
+  const pass = /moved the residues under 2/.test(bar1 || '') && row === 'ACG-ACGTAA-CC-GTTAACC-GGTT'
+    && feats === 'geneA:seq1:2-7+ geneB:seq1:11-14- colF:*:5-9+' && bed === feats;
+  return { pass, detail: JSON.stringify({ bar1, row, feats, bed }) };
+});
+
 async function main() {
   const { server, baseUrl } = await start();
   const results = [];

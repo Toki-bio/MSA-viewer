@@ -4765,10 +4765,18 @@ body.name-resizing { user-select: none; }
         cursor: pointer;
     }
     #finderInput:not(:focus)::placeholder { color: transparent; }
+    /* Open, it drops below the toolbar line (its list right under it) instead of widening over Keys, Actions and the
+       zoom, which it hid while open (owner, 2026-12-02; check "Find a function: open on a narrow screen ...").
+       finder.js puts it under the whole toolbar (--finder-top: a phone's toolbar has several lines) and inside the
+       window (--finder-shift). */
     #finderInput:focus {
-        width: 170px;
+        top: var(--finder-top, calc(100% + 5px));
+        right: var(--finder-shift, 0px);
+        width: 200px;
+        height: 22px;
         z-index: 10061;
         cursor: text;
+        box-shadow: 0 0 0 1px #4a9eff, 0 3px 10px rgba(0,0,0,0.18);
     }
 }
 
@@ -5017,3 +5025,30 @@ button.demo-pill[data-demo]:hover { background: #f5f3ff; border-color: #a78bfa; 
 #demoNote { border-color: #ddd3fb; border-left-width: 2px; border-left-color: #a78bfa; box-shadow: 0 2px 10px rgba(0,0,0,0.12); }
 .empty-hint-examples { font-size: 0.85em; color: #888; }
 .empty-hint-examples a { color: #5a6fa8; }
+
+/* Annotation follows edits: the question after an edit that moved features (script.js _annotShowPrompt) */
+#annotFollowBar {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10050;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; max-width: min(760px, calc(100vw - 24px));
+    padding: 7px 10px; background: #fff; border: 1px solid #c9d3df; border-left: 3px solid #4a9eff; border-radius: 5px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.18); font-size: 12px; color: #223;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+}
+#annotFollowBar .afb-text { flex: 1 1 260px; }
+#annotFollowBar button { font-size: 12px; padding: 2px 8px; cursor: pointer; }
+#annotFollowBar .afb-follow { background: #1a73e8; color: #fff; border: 1px solid #1557b0; border-radius: 3px; }
+#annotFollowBar .afb-remember { font-size: 11px; color: #667; display: inline-flex; align-items: center; gap: 3px; }
+/* the feature menu and its edit box */
+.context-menu .context-menu-title { font-weight: 600; color: #34495e; cursor: default; background: none !important; border-bottom: 1px solid #e3e7ec; }
+.context-menu > div.disabled { color: #aab; cursor: default; background: none !important; }
+.annot-edit-box { background: #fff; border-radius: 6px; padding: 12px 14px; min-width: 300px; max-width: calc(100vw - 24px); box-shadow: 0 6px 24px rgba(0,0,0,0.25); font-size: 12px; display: flex;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; flex-direction: column; gap: 8px; }
+.annot-edit-box .aeb-title { font-weight: 600; font-size: 13px; }
+.annot-edit-box label { display: inline-flex; align-items: center; gap: 4px; }
+.annot-edit-box .aeb-name { flex: 1; min-width: 160px; }
+.annot-edit-box .aeb-pos { display: flex; flex-wrap: wrap; gap: 8px; }
+.annot-edit-box .aeb-start, .annot-edit-box .aeb-end { width: 80px; }
+.annot-edit-box .aeb-note { color: #667; font-size: 11px; }
+.annot-edit-box .aeb-note.bad { color: #c0392b; }
+.annot-edit-box .aeb-buttons { display: flex; justify-content: flex-end; gap: 6px; }
+.annot-edit-box .aeb-ok { background: #1a73e8; color: #fff; border: 1px solid #1557b0; border-radius: 3px; padding: 2px 12px; }
