@@ -5052,3 +5052,14 @@ button.demo-pill[data-demo]:hover { background: #f5f3ff; border-color: #a78bfa; 
 .annot-edit-box .aeb-note.bad { color: #c0392b; }
 .annot-edit-box .aeb-buttons { display: flex; justify-content: flex-end; gap: 6px; }
 .annot-edit-box .aeb-ok { background: #1a73e8; color: #fff; border: 1px solid #1557b0; border-radius: 3px; padding: 2px 12px; }
+
+/* Position-in-consensus gradient (v357): the Display menu's "Set up..." link and the consensus key window */
+.posgrad-link { background: none; border: 0; padding: 0 2px; font-size: 10px; color: #1565c0; text-decoration: underline; cursor: pointer; height: auto; }
+.pgk-seq { flex: 1 1 auto; min-height: 0; overflow: auto; font-family: 'Courier New', monospace; font-size: 14px; line-height: 1; padding: 2px 0; }
+.pgk-grp { display: inline-flex; flex-direction: column; margin: 0 6px 6px 0; vertical-align: top; }
+.pgk-num { font-size: 9px; color: #6b7280; font-family: system-ui, sans-serif; height: 11px; }
+.pgk-letters { display: inline-flex; }
+.pgk-l { display: inline-block; width: 1ch; padding: 2px 1px; color: #111; cursor: pointer; text-align: center; }
+.pgk-l:hover { outline: 2px solid #111; outline-offset: -1px; }
+.pgk-l.pgk-on { background: #1a1a1a !important; color: #fff; font-weight: 700; }
+.pgk-l.pgk-pin { outline: 2px solid #d32f2f; outline-offset: -1px; }

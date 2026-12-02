@@ -19892,6 +19892,82 @@ check('Position-in-consensus gradient: a pasted monomer colours every monomer on
   return { pass, detail: JSON.stringify({ status, out, offPx, offOk, titlesOk }) };
 });
 
+// Round 2 (owner 2026-12-02, "both, one dialog"): the one setup form opens from Search and from Repeats > Monomers by
+// consensus (moved, not copied); a Tandem result gives the consensus ("Colour monomers by position", unit turned to
+// its alphabetically first rotation); the consensus key window shows every consensus letter in its colour, pointing at
+// a letter paints its residues dark in the alignment (Canvas pixels), a click keeps them, turning the gradient off
+// closes the key.
+check('Position-in-consensus gradient: Search and Repeats open the one form; Tandem unit as consensus; the consensus key points out residues', async (page) => {
+  const { C, fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await setMode(page, 'canvas');
+  const o = {};
+  // Search > Consensus positions (gradient)...
+  await auditOpenSection(page, 'search');
+  await page.click('#posGradSearchBtn');
+  await page.waitForSelector('#posGradModal', { state: 'visible' });
+  o.searchForm = await page.evaluate(() => el('posGradForm').parentElement.id);
+  await page.click('#posGradClose');
+  // Repeats > Monomers by consensus: the same form moves into the panel
+  await page.evaluate(() => openRepeatFinder(0));
+  await page.click('label:has(input[name="repeatMode"][value="posgrad"])');
+  o.rfForm = await page.evaluate(() => ({ parent: el('posGradForm').parentElement.id, n: document.querySelectorAll('#posGradForm').length, find: getComputedStyle(el('repeatActionRow')).display }));
+  await page.click('label:has(input[name="posGradSource"][value="paste"])');
+  await page.fill('#posGradPaste', '>mono\n' + C);
+  await page.click('#posGradApply');
+  await page.waitForFunction(() => /matches? in/.test(el('posGradStatus').textContent), null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll('#repeatResults tbody tr').length > 0, null, { timeout: 5000 }).catch(() => {});
+  o.rfTable = await page.evaluate(() => ({ rows: document.querySelectorAll('#repeatResults tbody tr').length, rfOpen: el('repeatFinderModal').style.display !== 'none' }));
+  await page.click('#repeatFinderCloseBtn');
+  // the consensus key, opened by a click on the legend
+  await auditOpenSection(page, 'display');
+  await page.click('#posGradLegend');
+  await page.waitForSelector('#posGradKeyWin', { state: 'visible' });
+  await page.mouse.move(5, 700);
+  o.key = await page.evaluate(() => { const L = [...document.querySelectorAll('#posGradKeySeq .pgk-l')];
+    const rgb = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(', ') + ')';
+    return { n: L.length, text: L.map(s => s.textContent).join(''), colOk: [1, 30, 60].every(p => getComputedStyle(L[p - 1]).backgroundColor === rgb(_posGradColour(p))) }; });
+  const px = (row, col) => page.evaluate(([row, col]) => { const c = el('alignmentCanvas'), d = devicePixelRatio || 1, b = c.getBoundingClientRect();
+    const cc = _canvasCellClient(row, _canvasColToSlot(col)); const v = c.getContext('2d').getImageData(Math.round((cc.x - b.left + 1) * d), Math.round((cc.y - b.top + 1) * d), 1, 1).data; return [v[0], v[1], v[2]]; }, [row, col]);
+  const dark = v => v.every(x => x < 40);
+  const settle = () => page.waitForTimeout(250);
+  // point at letter 1: both plus monomers' first residue (row 0 col 20 and 80) and the minus monomer's last residue (row 1 col 79)
+  await page.hover('#posGradKeySeq .pgk-l[data-p="1"]'); await settle();
+  o.hover1 = { a: dark(await px(0, 20)), b: dark(await px(0, 80)), c: dark(await px(1, 79)), other: !dark(await px(0, 21)), info: await page.evaluate(() => el('posGradKeyInfo').textContent) };
+  await page.mouse.move(5, 700); await settle();
+  o.left = !dark(await px(0, 20));
+  // click letter 30: kept after the pointer leaves; a second click releases
+  await page.click('#posGradKeySeq .pgk-l[data-p="30"]'); await page.mouse.move(5, 700); await settle();
+  o.pinned = { r: dark(await px(0, 49)), info: await page.evaluate(() => el('posGradKeyInfo').textContent) };
+  await page.click('#posGradKeySeq .pgk-l[data-p="30"]'); await page.mouse.move(5, 700); await settle();
+  o.released = !dark(await px(0, 49));
+  // off: the key closes
+  await auditOpenSection(page, 'display');
+  await page.click('#posGradToggle'); await settle();
+  o.keyClosedOnOff = await page.evaluate(() => el('posGradKeyWin').style.display === 'none');
+  // Tandem result -> consensus: a 20-nt unit x 6 in row 0 of a new alignment
+  const unit = 'GATTACAGGCTTAACCGTCA';
+  let s = 7; const rnd = n => { let q = ''; for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) % 2147483648; q += 'ACGT'[Math.floor(s / 2147483648 * 4)]; } return q; };
+  await loadFasta(page, `>tan0\n${rnd(30)}${unit.repeat(6)}${rnd(30)}\n>tan1\n${rnd(40)}${unit.repeat(3)}${rnd(80)}\n`);
+  await page.evaluate(() => openRepeatFinder(0));
+  await page.click('label:has(input[name="repeatMode"][value="tandem"])');
+  await page.click('#repeatRunBtn');
+  await page.waitForSelector('#rfPosGradFromTandem', { timeout: 30000 });
+  await page.click('#rfPosGradFromTandem');
+  await page.waitForFunction(() => /matches? in/.test(el('posGradStatus').textContent), null, { timeout: 15000 });
+  const rot = [...Array(unit.length).keys()].map(i => unit.slice(i) + unit.slice(0, i)).sort()[0];
+  o.tandem = await page.evaluate(() => ({ cons: _posGrad.consensus, minLen: _posGrad.minLen, status: el('posGradStatus').textContent,
+    mode: document.querySelector('input[name="repeatMode"]:checked').value, formIn: el('posGradForm').parentElement.id, paste: el('posGradPaste').value }));
+  const pass = o.searchForm === 'posGradModalBox' && o.rfForm.parent === 'repeatParamsPosgrad' && o.rfForm.n === 1 && o.rfForm.find === 'none'
+    && o.rfTable.rows === 2 && o.rfTable.rfOpen
+    && o.key.n === 60 && o.key.text === C && o.key.colOk
+    && o.hover1.a && o.hover1.b && o.hover1.c && o.hover1.other && /3 monomers in 2 rows/.test(o.hover1.info) && o.left
+    && o.pinned.r && /kept/.test(o.pinned.info) && o.released && o.keyClosedOnOff
+    && o.tandem.cons === rot && o.tandem.mode === 'posgrad' && o.tandem.formIn === 'repeatParamsPosgrad' && o.tandem.paste.endsWith(rot)
+    && o.tandem.minLen === 16 && /in 2 of 2 rows/.test(o.tandem.status);
+  return { pass, detail: JSON.stringify(o) };
+});
+
 async function main() {
   const { server, baseUrl } = await start();
   const results = [];

@@ -480,8 +480,10 @@ const _posGrad = {
     results: new Map(),      // ungapped row letters -> { pos: Int16Array, hit: Uint16Array, hits: [...] }
     pending: new Set(),      // ungapped row letters sent to the worker and not back yet
     cols: new WeakMap(),     // sequence object -> { seq, pos, hit, hits } (column-indexed)
-    worker: null, jobId: 0, timer: 0, redrawRaf: 0, total: 0, done: 0, palette: null, version: 0
+    worker: null, jobId: 0, timer: 0, redrawRaf: 0, total: 0, done: 0, palette: null, version: 0,
+    focus: 0, pinned: 0      // consensus position shown dark in the alignment (key window: pointed at / kept by a click)
 };
+const POSGRAD_FOCUS_BG = '#1a1a1a';
 
 // 32 colours: OKLCH L 0.84, C 0.11, hue 25 -> 305 degrees (red-orange, yellow, green, cyan, blue,
 // violet); constant lightness so letters stay readable and no step looks more important than another
@@ -504,6 +506,12 @@ function _posGradPalette() {
     return (_posGrad.palette = out);
 }
 const _posGradLooks = new Map();   // colour -> shared overlay look (residueOverlay's Canvas fast path)
+let _posGradFocusLookObj = null;
+function _posGradFocusLook() {
+    return _posGradFocusLookObj || (_posGradFocusLookObj = Object.freeze({ bg: POSGRAD_FOCUS_BG, fg: '#fff', bold: true, sans: false, italic: false,
+        deco: Object.freeze([]), decoColor: null, titles: Object.freeze([]), hit: null, tsd: false, tsdPrev: false, dotReg: false, rep: null, snp: null,
+        covered: Object.freeze([]), key: '|||||G' + POSGRAD_FOCUS_BG }));
+}
 function _posGradColour(p) {
     const N = _posGrad.consensus.length || 1;
     const k = Math.min(POSGRAD_STEPS - 1, Math.max(0, Math.floor((p - 1) * POSGRAD_STEPS / N)));
@@ -566,7 +574,11 @@ function _posGradOnMessage(d) {
     } else if (d.type === 'progress') {
         _posGradStatus(`aligning ${_posGrad.done}/${_posGrad.total} rows...`);
     } else if (d.type === 'done') {
-        if (!_posGrad.pending.size) _posGradStatus(_posGradSummary());
+        if (!_posGrad.pending.size) {
+            _posGradStatus(_posGradSummary());
+            _posGradRepeatResults();
+            _posGradKeyInfo();
+        }
     }
 }
 function _posGradSummary() {
@@ -618,6 +630,7 @@ function setPositionGradient(opts) {
             _posGrad.version++;
             _posGrad.results.clear(); _posGrad.pending.clear(); _posGrad._queue = [];
             _posGrad.total = 0; _posGrad.done = 0;
+            _posGrad.focus = 0; _posGrad.pinned = 0;   // a position of the old consensus means nothing now
         }
     }
     _posGrad.on = !!(opts ? (opts.on ?? true) : false) && !!_posGrad.consensus;
@@ -628,7 +641,12 @@ function setPositionGradient(opts) {
     if (_posGrad.on) {
         state.seqs.forEach((_, i) => _posGradColsForRow(i));   // queue every row now (not only the visible ones)
         if (!_posGrad.pending.size) _posGradStatus(_posGradSummary());
-    } else _posGradStatus(_posGrad.consensus ? 'off' : '');
+        _posGradKeyRender();   // the key follows the consensus
+    } else {
+        _posGradStatus(_posGrad.consensus ? 'off' : '');
+        _posGradKeyClose();    // no gradient, no key
+    }
+    _posGradRepeatResults();
     syncResidueOverlays();
 }
 function _posGradTooltip(cols, pos) {
@@ -639,21 +657,8 @@ function _posGradTooltip(cols, pos) {
     return p > 0 ? `consensus pos ${p} (monomer ${k}, ${strand})` : `insertion next to consensus pos ${-p} (monomer ${k}, ${strand})`;
 }
 function _posGradOpenSetup() {
-    const sel = document.getElementById('posGradRowSelect');
-    if (sel) {
-        const keep = sel.value;
-        sel.innerHTML = '';
-        state.seqs.forEach((q, i) => {
-            const o = document.createElement('option');
-            o.value = String(i);
-            o.textContent = `${i + 1}. ${q.header}`.slice(0, 90);
-            sel.appendChild(o);
-        });
-        if (keep && +keep < state.seqs.length) sel.value = keep;
-    }
-    const id = document.getElementById('posGradMinId'), len = document.getElementById('posGradMinLen');
-    if (id) id.value = _posGrad.minId;
-    if (len) len.value = _posGrad.minLen;
+    _posGradPlaceForm('dialog');
+    _posGradFillRows();
     _posGradStatus(_posGrad.consensus ? (_posGrad.on ? _posGradSummary() : 'off') : '');
     showExclusiveModal('posGradModal');
 }
@@ -679,7 +684,136 @@ function _posGradApplyFromModal() {
         minId: document.getElementById('posGradMinId')?.value, minLen: document.getElementById('posGradMinLen')?.value });
     const m = document.getElementById('posGradModal');
     if (m) m.style.display = 'none';
+    _posGradRepeatResults();
 }
+// ---- One setup form, three places (round 2, owner 2026-12-02: "both, one dialog") ----
+// The form (#posGradForm) lives in the dialog (#posGradModal: Display > Gradient > Set up..., Search >
+// Consensus positions) or inside Repeats > Monomers by consensus (#repeatParamsPosgrad). It is MOVED, never
+// copied, so there is one set of inputs.
+function _posGradPlaceForm(where) {
+    const form = document.getElementById('posGradForm');
+    const host = where === 'repeats' ? document.getElementById('repeatParamsPosgrad') : document.getElementById('posGradModalBox');
+    if (!form || !host) return;
+    if (form.parentElement !== host) host.appendChild(form);
+    const close = document.getElementById('posGradClose');
+    if (close) close.style.display = where === 'repeats' ? 'none' : '';   // the Repeat Finder has its own ×
+}
+function _posGradFillRows() {
+    const sel = document.getElementById('posGradRowSelect');
+    if (!sel) return;
+    const keep = sel.value;
+    sel.innerHTML = '';
+    state.seqs.forEach((q, i) => {
+        const o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = `${i + 1}. ${q.header}`.slice(0, 90);
+        sel.appendChild(o);
+    });
+    if (keep && +keep < state.seqs.length) sel.value = keep;
+    const id = document.getElementById('posGradMinId'), len = document.getElementById('posGradMinLen');
+    if (id) id.value = _posGrad.minId;
+    if (len) len.value = _posGrad.minLen;
+}
+function _posGradInRepeats() {
+    const m = document.getElementById('repeatFinderModal');
+    return !!(m && m.style.display !== 'none' && (document.querySelector('input[name="repeatMode"]:checked')?.value === 'posgrad'));
+}
+// Repeats > Monomers by consensus: the result table (one line per row with matches)
+function _posGradRepeatResults() {
+    if (!_posGradInRepeats()) return;
+    const el = document.getElementById('repeatResults');
+    if (!el) return;
+    _repeatResultsShown = 'posgrad';
+    if (!_posGrad.consensus) { el.textContent = 'Choose the consensus above (a row, a pasted monomer or SINE, or "Colour monomers by position" on a Tandem result), then press Colour.'; return; }
+    if (_posGrad.pending.size) { el.textContent = `Aligning ${_posGrad.done}/${_posGrad.total} rows...`; return; }
+    const esc = _escapeHtml;
+    let rowsHtml = '', n = 0;
+    state.seqs.forEach((q, i) => {
+        const r = _posGrad.results.get(_posGradUngap(q.seq));
+        if (!r || !r.hits.length) return;
+        n++;
+        const plus = r.hits.filter(h => h.strand === '+').length;
+        let col = 0;
+        for (let k = 0; k < r.pos.length; k++) if (r.pos[k] > 0) col++;
+        rowsHtml += `<tr><td class="rf-name" title="${esc(q.header)}">${esc(q.header)}</td><td class="rf-num-cell">${r.hits.length}</td><td class="rf-num-cell">${plus} / ${r.hits.length - plus}</td><td class="rf-num-cell">${col}</td>` +
+            `<td class="rf-name" title="${esc(r.hits.map(h => `${h.start}-${h.end}${h.strand} (cons ${h.cStart}-${h.cEnd}, ${h.identity}%)`).join('; '))}">${esc(r.hits.map(h => `${h.cStart}-${h.cEnd}${h.strand}`).join(' '))}</td></tr>`;
+    });
+    el.innerHTML = `<div class="rf-summary"><span class="rf-big">${esc(_posGradSummary())}</span><span class="rf-chip">${esc(_posGrad.consName || 'consensus')}, ${_posGrad.consensus.length} nt</span>` +
+        `<span class="rf-chip">${_posGrad.on ? 'shown' : 'off (Display > Gradient)'}</span></div>` +
+        '<div class="rf-hint">Each match is coloured by its position in the consensus. The consensus key shows the colours; point at a letter there to see its residues.</div>' +
+        (n ? `<table class="rf-table"><thead><tr><th>Sequence</th><th class="rf-num-cell">Matches</th><th class="rf-num-cell">+ / -</th><th class="rf-num-cell" title="Residues with a consensus position">Coloured</th><th title="Consensus positions of each match along the row (hover: row positions and identity)">Consensus spans</th></tr></thead><tbody>${rowsHtml}</tbody></table>` : '');
+}
+
+// ---- Consensus key window: the consensus in its gradient colours; point = show, click = keep ----
+function _posGradKeyOpen() {
+    if (!_posGrad.consensus) { _posGradOpenSetup(); return; }
+    const win = document.getElementById('posGradKeyWin');
+    if (!win) return;
+    win.style.display = 'block';
+    _initWindowFrame(document.getElementById('posGradKeyPanel'), document.getElementById('posGradKeyBar'), null, { minW: 260, minH: 120 });
+    _posGradKeyRender();
+}
+function _posGradKeyClose() {
+    const win = document.getElementById('posGradKeyWin');
+    if (win) win.style.display = 'none';
+    _posGrad.pinned = 0;
+    _posGradSetFocus(0);
+}
+function _posGradKeyIsOpen() { const w = document.getElementById('posGradKeyWin'); return !!(w && w.style.display !== 'none'); }
+function _posGradKeyRender() {
+    if (!_posGradKeyIsOpen()) return;
+    const box = document.getElementById('posGradKeySeq');
+    const t = document.getElementById('posGradKeyTitle');
+    const c = _posGrad.consensus;
+    if (t) t.textContent = `Consensus key: ${_posGrad.consName || 'consensus'} (${c.length} nt)`;
+    if (!box) return;
+    let html = '';
+    for (let i = 0; i < c.length; i += 10) {
+        html += `<span class="pgk-grp"><span class="pgk-num">${i + 1}</span><span class="pgk-letters">`;
+        for (let j = i; j < Math.min(c.length, i + 10); j++) {
+            const p = j + 1;
+            html += `<span class="pgk-l${p === _posGrad.focus ? ' pgk-on' : ''}${p === _posGrad.pinned ? ' pgk-pin' : ''}" data-p="${p}" style="background:${_posGradColour(p)}">${c[j]}</span>`;
+        }
+        html += '</span></span>';
+    }
+    box.innerHTML = html;
+    _posGradKeyInfo();
+}
+// rows and monomers that have a residue at consensus position p (from the column arrays every row already has)
+function _posGradCountAt(p) {
+    let rows = 0, mon = 0, res = 0;
+    state.seqs.forEach((_, i) => {
+        const cols = _posGradColsForRow(i);
+        if (!cols) return;
+        const seen = new Set();
+        for (let k = 0; k < cols.pos.length; k++) if (cols.pos[k] === p) { res++; seen.add(cols.hit[k]); }
+        if (seen.size) { rows++; mon += seen.size; }
+    });
+    return { rows, mon, res };
+}
+function _posGradKeyInfo() {
+    const info = document.getElementById('posGradKeyInfo');
+    if (!info) return;
+    const p = _posGrad.focus;
+    if (!p) { info.textContent = 'Point at a letter to show its residues in the alignment; click to keep them shown.'; return; }
+    const n = _posGradCountAt(p);
+    info.textContent = `Consensus pos ${p} (${_posGrad.consensus[p - 1]}): ${n.mon} monomer${n.mon === 1 ? '' : 's'} in ${n.rows} row${n.rows === 1 ? '' : 's'}` +
+        (_posGrad.pinned === p ? ' - kept; click the letter again to release' : '');
+}
+function _posGradSetFocus(p) {
+    p = p || 0;
+    if (_posGrad.focus === p) { _posGradKeyInfo(); return; }
+    _posGrad.focus = p;
+    const box = document.getElementById('posGradKeySeq');
+    if (box) box.querySelectorAll('.pgk-l').forEach(s => {
+        const q = +s.dataset.p;
+        s.classList.toggle('pgk-on', q === p);
+        s.classList.toggle('pgk-pin', q === _posGrad.pinned);
+    });
+    _posGradKeyInfo();
+    _posGradScheduleRedraw();
+}
+
 function _posGradInit() {
     const cb = document.getElementById('posGradToggle');
     if (cb) cb.addEventListener('change', () => {
@@ -691,7 +825,66 @@ function _posGradInit() {
     document.getElementById('posGradClose')?.addEventListener('click', () => { const m = document.getElementById('posGradModal'); if (m) m.style.display = 'none'; });
     document.getElementById('posGradPaste')?.addEventListener('input', () => { const r = document.querySelector('input[name="posGradSource"][value="paste"]'); if (r) r.checked = true; });
     document.getElementById('posGradRowSelect')?.addEventListener('change', () => { const r = document.querySelector('input[name="posGradSource"][value="row"]'); if (r) r.checked = true; });
+    document.getElementById('posGradSearchBtn')?.addEventListener('click', _posGradOpenSetup);
+    document.getElementById('posGradKeyBtn')?.addEventListener('click', () => {
+        if (!_posGrad.on) { _posGradStatus('Press Colour first: the key shows the consensus in use.'); return; }
+        const m = document.getElementById('posGradModal');
+        if (m && m.style.display !== 'none') m.style.display = 'none';
+        _posGradKeyOpen();
+    });
+    document.getElementById('posGradKeyClose')?.addEventListener('click', _posGradKeyClose);
+    const lg = document.getElementById('posGradLegend');
+    if (lg) lg.addEventListener('click', _posGradKeyOpen);
+    const box = document.getElementById('posGradKeySeq');
+    if (box) {
+        box.addEventListener('mouseover', e => {
+            const s = e.target.closest('.pgk-l');
+            if (s && !_posGrad.pinned) _posGradSetFocus(+s.dataset.p);
+        });
+        box.addEventListener('mouseleave', () => { if (!_posGrad.pinned) _posGradSetFocus(0); });
+        box.addEventListener('click', e => {
+            const s = e.target.closest('.pgk-l');
+            if (!s) return;
+            const p = +s.dataset.p;
+            _posGrad.pinned = _posGrad.pinned === p ? 0 : p;
+            _posGrad.focus = -1;   // force the refresh of the classes and the info line
+            _posGradSetFocus(_posGrad.pinned || p);
+        });
+    }
     _posGradLegend();
+}
+
+// Repeats > Tandem result -> consensus: the unit of the clicked (highlighted) array, else of the longest one.
+// A tandem unit has no natural start (ATG, TGA and GAT are the same array), so it is turned to its
+// alphabetically first rotation: the same unit found in two rows then starts at the same base and gets the
+// same colours. The user is told, and can replace it.
+function _posGradCanonicalRotation(u) {
+    let best = u;
+    for (let i = 1; i < u.length; i++) { const r = u.slice(i) + u.slice(0, i); if (r < best) best = r; }
+    return best;
+}
+function _posGradFromTandem() {
+    const res = (typeof _lastRepeatResults !== 'undefined' && _lastRepeatView?.mode === 'tandem') ? _lastRepeatResults : [];
+    if (!res.length) { showMessage('Find tandem repeats first (Repeats > Tandem).', 3500); return; }
+    const act = [...document.querySelectorAll('#repeatResults tr[data-active="1"][data-repeat-id^="tandem-"]')];
+    let r = null;
+    if (act.length) r = res[parseInt(act[act.length - 1].dataset.repeatId.split('-').pop(), 10)];
+    if (!r) r = res.reduce((a, b) => ((b.length ?? (b.end - b.start)) > (a.length ?? (a.end - a.start)) ? b : a));
+    const unit = String(r.unit || '').replace(/[^A-Za-z]/g, '').toUpperCase();
+    if (unit.length < 10) { showMessage(`The unit of this array is ${unit.length} nt: too short for a position gradient (at least 10).`, 5000); return; }
+    const cons = _posGradCanonicalRotation(unit);
+    const name = `tandem unit ${unit.length} nt (${r.seqName || state.seqs[r.seqIndex]?.header || 'row ' + (r.seqIndex + 1)})`;
+    const minLen = Math.max(5, Math.min(40, Math.floor(0.8 * unit.length)));   // a match is one monomer: it cannot be longer than the unit
+    const paste = document.getElementById('posGradPaste');
+    if (paste) paste.value = `>${name.replace(/\s+/g, '_')}\n${cons}`;
+    const src = document.querySelector('input[name="posGradSource"][value="paste"]');
+    if (src) src.checked = true;
+    const len = document.getElementById('posGradMinLen');
+    if (len) len.value = minLen;
+    const mode = document.querySelector('input[name="repeatMode"][value="posgrad"]');
+    if (mode) { mode.checked = true; _syncRepeatFinderModeUI(); }
+    setPositionGradient({ on: true, consensus: cons, name, minId: _posGrad.minId, minLen });
+    showMessage(`Consensus = the tandem unit (${unit.length} nt) of ${r.seqName || 'the array'}, started at its alphabetically first rotation (a tandem unit has no natural start); Min length set to ${minLen}. Replace it in the form shown.`, 7000);
 }
 
 // ---- Residue overlay: every mark a residue can carry, combined by one rule ----
@@ -746,6 +939,7 @@ function residueOverlay(ctx, pos, base) {
     if (ctx.noTitles && pgk && !hit && !tsd && !tsdPrev && !dotReg && !rep && !snp) {
         const p = ctx.pg.pos[pos];
         if (p <= 0) return null;
+        if (p === _posGrad.focus) return _posGradFocusLook();
         const bg = _posGradColour(p);
         let o = _posGradLooks.get(bg);
         if (!o) {
@@ -783,8 +977,9 @@ function residueOverlay(ctx, pos, base) {
         if (!ctx.noTitles) o.titles.push(_posGradTooltip(ctx.pg, pos));
         const p = ctx.pg.pos[pos];
         if (p > 0) {   // an insertion relative to the consensus keeps no colour
-            pgBg = _posGradColour(p);
-            if (!o.bg) { o.bg = pgBg; o.fg = '#111'; } else o.covered.push('gradient');
+            const focus = p === _posGrad.focus;   // the position pointed at in the consensus key: dark, white bold letter
+            pgBg = focus ? POSGRAD_FOCUS_BG : _posGradColour(p);
+            if (!o.bg) { o.bg = pgBg; o.fg = focus ? '#fff' : '#111'; if (focus) o.bold = true; } else o.covered.push('gradient');
         }
     }
     if (rep) {
@@ -39317,6 +39512,32 @@ function _syncRepeatFinderModeUI() {
     const tsdPanel = document.getElementById('repeatParamsTsd');
     const clearBtn = document.getElementById('repeatClearHighlightsBtn');
     const scopeRow = document.getElementById('repeatScopeRow');
+    // Monomers by consensus: the gradient's own form (moved in from its dialog), no Find / scope / settings
+    const isPg = mode === 'posgrad';
+    const pgBox = document.getElementById('repeatParamsPosgrad');
+    const actionRow = document.getElementById('repeatActionRow');
+    if (pgBox) pgBox.style.display = isPg ? '' : 'none';
+    if (actionRow) actionRow.style.display = isPg ? 'none' : '';
+    if (isPg) {
+        _posGradPlaceForm('repeats');
+        _posGradFillRows();
+        if (general) general.style.display = 'none';
+        if (tsdPanel) tsdPanel.style.display = 'none';
+        if (scopeRow) scopeRow.style.display = 'none';
+        _syncTsdResultTools(false);
+        _posGradRepeatResults();
+        return;
+    }
+    if (_repeatResultsShown === 'posgrad') {   // leaving the gradient's table: back to this mode's last table, or the prompt
+        const resultsEl = document.getElementById('repeatResults');
+        _repeatResultsShown = null;
+        if (resultsEl) {
+            if (mode !== 'tsd' && _lastRepeatResults.length && _lastRepeatView?.mode === mode) {
+                const v = _lastRepeatView;
+                _renderRepeatResultsHTML(resultsEl, _lastRepeatResults, v.mode, v.name || '', v.totalLen, v);
+            } else resultsEl.textContent = 'Choose what to find, then press Find.';
+        }
+    }
     if (general) general.style.display = isTsd ? 'none' : '';
     if (tsdPanel) tsdPanel.style.display = isTsd ? '' : 'none';
     if (clearBtn) clearBtn.style.display = isTsd ? 'none' : '';
@@ -39455,6 +39676,7 @@ function openRepeatFinder(seqIndex, preferredMode = null) {
         _initWindowFrame(document.getElementById('repeatFinderModalInner'), document.getElementById('repeatFinderDragHandle'), document.getElementById('repeatFinderMaxBtn'), { minW: 420, minH: 260 });
     }
     const mode = document.querySelector('input[name="repeatMode"]:checked')?.value || 'tandem';
+    if (mode === 'posgrad') { _posGradRepeatResults(); return; }   // the gradient's table (its form is in the panel)
     // Reopening the window kept nothing: the table of the last search (and the rows clicked in it) had to be
     // searched again. The table of this mode stays; a repeat table is redrawn so its rows show the highlights now.
     const resultsEl = document.getElementById('repeatResults');
@@ -40874,6 +41096,7 @@ function runRepeatAnalysis() {
     const resultsEl = document.getElementById('repeatResults');
     if (!resultsEl) return;
     const mode = document.querySelector('input[name="repeatMode"]:checked')?.value || 'tandem';
+    if (mode === 'posgrad') { _posGradApplyFromModal(); return; }   // Find in Monomers by consensus = the form's Colour
     if (mode === 'tsd') {
         runTsdAnalysis();
         return;
@@ -41430,7 +41653,9 @@ function _renderRepeatResultsHTML(el, results, mode, seqName, seqLength, view = 
         : `${results.length} ${kind} ${noun}${results.length === 1 ? '' : 's'}`;
     let html = `<div class="rf-summary"><span class="rf-big">${big}</span>` +
         `<span class="rf-chip">${esc(seqName || '')}${seqLength ? `, ${seqLength} ${unit}` : ''}</span>` +
-        (view.note ? `<span class="rf-chip">${esc(view.note)}</span>` : '') + '</div>' +
+        (view.note ? `<span class="rf-chip">${esc(view.note)}</span>` : '') +
+        (mode === 'tandem' && results.length && !isProteinAlignment() ? '<button type="button" class="rf-btn" id="rfPosGradFromTandem" onclick="_posGradFromTandem()" title="Use the unit of the highlighted array (else the longest) as the consensus, and colour every monomer in every row by its position in that unit; the consensus can then be replaced (also in Display > Gradient and Search)">Colour monomers by position</button>' : '') +
+        '</div>' +
         '<div class="rf-hint">Click a row to highlight the repeat in its sequence; click again to remove.' +
         (groups ? ' Click a ▸ microsatellite row to list its pairs and highlight its arrays.' : '') + '</div>';
     const head = mode === 'tandem'

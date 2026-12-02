@@ -13,7 +13,7 @@
     <meta property="og:image" content="https://toki-bio.github.io/MSA-viewer/img/interface-layout.png">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://toki-bio.github.io/MSA-viewer/">
-    <link rel="stylesheet" href="styles.css?v=213">
+    <link rel="stylesheet" href="styles.css?v=214">
     <!-- MAFFT WASM alignment (runs locally in browser) -->
     <script src="disttbfast.js"></script>
     <script src="mafft-wasm.js"></script>
@@ -282,8 +282,8 @@
                             <div id="posGradRow" style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;">
                                 <span style="font-size:10px;font-weight:bold;width:70px;text-align:right;">Gradient</span>
                                 <label style="font-size:10px;white-space:nowrap;" title="Colour every residue by its position in a chosen consensus (a satellite monomer or a SINE), found by local alignment on both strands; each monomer shows the same colour sweep"><input type="checkbox" id="posGradToggle" title="Colour every residue by its position in a chosen consensus (a satellite monomer or a SINE), found by local alignment on both strands; each monomer shows the same colour sweep"> Position in consensus</label>
-                                <button type="button" id="posGradSetupBtn" style="height:18px;font-size:10px;padding:0 5px;" title="Choose the consensus (a row or a pasted sequence) and the minimum identity and length of a match">Consensus...</button>
-                                <span id="posGradLegend" style="display:none;align-items:center;gap:3px;font-size:10px;"><span>1</span><span class="posgrad-bar" style="display:inline-block;width:90px;height:10px;border:1px solid #999;"></span><span class="posgrad-end">N</span></span>
+                                <button type="button" id="posGradSetupBtn" class="posgrad-link" title="Choose the consensus (a row or a pasted sequence) and the minimum identity and length of a match; the same window is in Search (Consensus positions) and Repeats (Monomers by consensus)">Set up...</button>
+                                <span id="posGradLegend" style="display:none;align-items:center;gap:3px;font-size:10px;cursor:pointer;"><span>1</span><span class="posgrad-bar" style="display:inline-block;width:90px;height:10px;border:1px solid #999;"></span><span class="posgrad-end">N</span></span>
                                 <span id="posGradStatus" style="font-size:10px;color:#555;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
                             </div>
                         </div>
@@ -637,6 +637,7 @@
                             </label>
                             <button id="reSitePopupBtn" style="height: 22px; font-size: 11px; padding: 0 6px;" title="Search common restriction enzyme recognition sites">Restriction Sites</button>
                             <span id="reSiteLabel" style="font-size: 10px; color: #666;"></span>
+                            <button id="posGradSearchBtn" style="height: 22px; font-size: 11px; padding: 0 6px;" title="Find every match of a consensus (monomer or SINE) in every row, both strands, and colour each residue by its position in it; also in Repeats (Monomers by consensus) and Display (Gradient)">Consensus positions (gradient)...</button>
                         </div>
                         <div id="reSitePopup" style="display:none; position:fixed; z-index:10050; top:72px; left:50%; transform:translateX(-50%); padding:12px; background:#fff; border:1px solid #888; border-radius:6px; box-shadow:0 4px 18px rgba(0,0,0,0.35); width:900px; max-width:94vw; max-height:82vh; overflow:hidden; font-size:11px;">
                             <div style="font-weight:bold; margin-bottom:5px;">Restriction enzyme sites</div>
@@ -1218,8 +1219,10 @@
 
     <!-- Position-in-consensus gradient: choose the consensus -->
     <div id="posGradModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 10001; overflow: auto;">
-        <div style="background: white; margin: 50px auto; padding: 20px; max-width: 640px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+        <div id="posGradModalBox" style="background: white; margin: 50px auto; padding: 20px; max-width: 640px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
             <h2 style="margin-top: 0;">Position in consensus</h2>
+            <!-- one form, shown here and inside Repeats > Monomers by consensus (moved, not copied: _posGradPlaceForm) -->
+            <div id="posGradForm">
             <p style="font-size: 12px; color: #555;">Every residue is coloured by its position in the consensus, from 1 to its last base. Each row is searched for all local matches of the consensus on both strands (minus-strand matches are numbered on the consensus strand), so every monomer of a tandem array shows the same colour sweep. Residues outside a match, and residues inserted relative to the consensus, stay uncoloured.</p>
             <div style="font-size: 12px; margin-bottom: 6px;">
                 <label title="Use the letters of one row of the alignment (gaps removed)"><input type="radio" name="posGradSource" value="row" checked> A row of the alignment:</label>
@@ -1237,7 +1240,26 @@
             <div id="posGradModalStatus" style="font-size: 11px; color: #555; margin-top: 6px; min-height: 14px;"></div>
             <div style="margin-top: 8px; text-align: right;">
                 <button id="posGradApply" style="padding: 4px 16px; font-size: 13px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer;" title="Find the matches in every row and colour them">Colour</button>
+                <button id="posGradKeyBtn" style="padding: 4px 12px; font-size: 13px; margin-left: 8px;" title="Open the consensus key: the consensus in its gradient colours; point at a letter to show its residues in the alignment">Consensus key</button>
                 <button id="posGradClose" style="padding: 4px 16px; font-size: 13px; margin-left: 8px;" title="Close without changing the gradient">Close</button>
+            </div>
+            <p style="font-size: 11px; color: #777; margin: 6px 0 0;">The same settings are in Display &gt; Gradient (on/off and legend), Search &gt; Consensus positions, and Repeats &gt; Monomers by consensus; a tandem unit found by Repeats can be used as the consensus.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Consensus key: the consensus in its gradient colours; floating, the alignment stays usable -->
+    <div id="posGradKeyWin" class="rf-layer" style="display:none;">
+        <div id="posGradKeyPanel" class="rf-panel" style="top:auto;bottom:24px;right:24px;width:560px;height:230px;min-height:120px;min-width:260px;">
+            <div class="win-rz" data-dir="n"></div><div class="win-rz" data-dir="s"></div><div class="win-rz" data-dir="e"></div><div class="win-rz" data-dir="w"></div>
+            <div class="win-rz" data-dir="ne"></div><div class="win-rz" data-dir="nw"></div><div class="win-rz" data-dir="se"></div><div class="win-rz" data-dir="sw"></div>
+            <div id="posGradKeyBar" class="win-titlebar" style="--win-pad:12px;cursor:move;user-select:none;" title="Drag to move; drag an edge or corner to resize">
+                <h3 id="posGradKeyTitle" style="pointer-events:none;">Consensus key</h3>
+                <span class="win-btns"><button type="button" id="posGradKeyClose" class="win-close" title="Close the consensus key">×</button></span>
+            </div>
+            <div class="rf-body" style="gap:4px;">
+                <div id="posGradKeyInfo" class="rf-hint" style="margin:0;">Point at a letter to show its residues in the alignment; click to keep them shown.</div>
+                <div id="posGradKeySeq" class="pgk-seq"></div>
             </div>
         </div>
     </div>
@@ -1416,8 +1438,10 @@ B: -</pre>
                         <label title="Two copies of the same sequence in the same orientation, anywhere in the sequence"><input type="radio" name="repeatMode" value="direct">Direct</label>
                         <label title="Two copies in opposite orientation (reverse complement)"><input type="radio" name="repeatMode" value="inverted">Inverted</label>
                         <label title="Target-site duplications flanking the SINE in every row of the alignment"><input type="radio" name="repeatMode" value="tsd">TSD (SINE)</label>
+                        <label title="Every match of a consensus (monomer or SINE) in every row, both strands; each residue coloured by its position in the consensus (also in Display > Gradient and Search)"><input type="radio" name="repeatMode" value="posgrad">Monomers by consensus</label>
                     </div>
                 </div>
+                <div id="repeatParamsPosgrad" style="display:none;"></div>
 
                 <div id="repeatScopeRow" class="rf-row">
                     <span class="rf-label">Search in</span>
@@ -1558,7 +1582,7 @@ B: -</pre>
     <script src="realign-region.js?v=5"></script>
     <script src="genome-fasta.js?v=2"></script>
     <script src="genome-window.js?v=4"></script>
-    <script src="script.js?v=424"></script>
+    <script src="script.js?v=425"></script>
     <script src="genome-view.js?v=6"></script>
     <script src="a11y.js?v=3"></script>
     <script src="tree-draw.js?v=179"></script>
