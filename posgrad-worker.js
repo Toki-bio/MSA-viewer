@@ -19,7 +19,10 @@
 //     round takes nothing.
 //   - A hit is kept when it covers >= minLen row residues at >= minId % identity (identity =
 //     identical pairs / alignment columns, gaps included). Defaults 40 and 70, the thresholds of
-//     forJalView.sh.
+//     forJalView.sh. It must also score >= minScore (default 40, owner approved 2026-12-02):
+//     calibrated on 1 Mb of random sequence per consensus length, the false hits that pass 70 %/40 nt
+//     scored at most 30 (consensus 100 nt), 29 (250 nt), 36 (1000 nt; 13 hits per Mb); in the owner's
+//     snake satellite alignments every hit the 2022 forJalView.sh run also found scores >= 44.
 //   - Residues of the row that sit opposite a gap in the consensus (insertions) get no position:
 //     stored as -(the consensus position aligned just before them in row order), so the tooltip
 //     can say where they sit, and drawn without colour (as in 2022: position 0).
@@ -164,7 +167,7 @@ function pgTrace(tb, W, i, j, score, q, s, from) {
 }
 
 // All hits of the consensus in one row. seqStr: ungapped row. Returns { pos, hit, hits }.
-function pgFindAll(consensus, seqStr, minId, minLen) {
+function pgFindAll(consensus, seqStr, minId, minLen, minScore = 0) {
     const n = seqStr.length, m = consensus.length;
     const pos = new Int16Array(n), hitOf = new Uint16Array(n);
     const hits = [];
@@ -197,7 +200,7 @@ function pgFindAll(consensus, seqStr, minId, minLen) {
         let took = 0;
         for (const c of cands) {
             const len = c.sTo - c.sFrom;
-            if (len < minLen || c.ident * 100 < minId * c.cols) continue;
+            if (len < minLen || c.score < minScore || c.ident * 100 < minId * c.cols) continue;
             let clash = false;
             for (let k = c.sFrom; k < c.sTo; k++) if (taken[k]) { clash = true; break; }
             if (clash) continue;
@@ -235,9 +238,10 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typ
         current = data.jobId;
         const { jobId, consensus, seqs } = data;
         const minId = +data.minId || 70, minLen = Math.max(1, +data.minLen || 40);
+        const minScore = data.minScore !== undefined ? Math.max(0, +data.minScore || 0) : 40;
         let done = 0, t0 = Date.now();
         for (const it of seqs) {
-            const r = pgFindAll(consensus, it.seq, minId, minLen);
+            const r = pgFindAll(consensus, it.seq, minId, minLen, minScore);
             self.postMessage({ type: 'result', jobId, key: it.key, pos: r.pos, hit: r.hit, hits: r.hits }, [r.pos.buffer, r.hit.buffer]);
             done++;
             if (Date.now() - t0 > 200) { t0 = Date.now(); self.postMessage({ type: 'progress', jobId, done, total: seqs.length }); }

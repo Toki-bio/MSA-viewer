@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v357';
+const BUILD_TAG = 'v358';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -476,7 +476,7 @@ function _setSpanSearchClass(span, entry) {
 // - Fill priority in residueOverlay: search hit > TSD > gradient > repeat tint > dot-plot stretch > SNP.
 const POSGRAD_STEPS = 32;
 const _posGrad = {
-    on: false, consensus: '', consName: '', minId: 70, minLen: 40,
+    on: false, consensus: '', consName: '', minId: 70, minLen: 40, minScore: 40,
     results: new Map(),      // ungapped row letters -> { pos: Int16Array, hit: Uint16Array, hits: [...] }
     pending: new Set(),      // ungapped row letters sent to the worker and not back yet
     cols: new WeakMap(),     // sequence object -> { seq, pos, hit, hits } (column-indexed)
@@ -561,7 +561,7 @@ function _posGradFlush() {
     }
     _posGrad.total += keys.length;
     _posGrad.worker.postMessage({ type: 'run', jobId: _posGrad.jobId, consensus: _posGrad.consensus,
-        minId: _posGrad.minId, minLen: _posGrad.minLen, seqs: keys.map(k => ({ key: k, seq: k })) });
+        minId: _posGrad.minId, minLen: _posGrad.minLen, minScore: _posGrad.minScore, seqs: keys.map(k => ({ key: k, seq: k })) });
     _posGradStatus(`aligning ${_posGrad.done}/${_posGrad.total} rows...`);
 }
 function _posGradOnMessage(d) {
@@ -620,11 +620,13 @@ function setPositionGradient(opts) {
         const cons = String(opts.consensus).replace(/[^A-Za-z]/g, '').toUpperCase();
         const minId = opts.minId !== undefined ? Math.min(100, Math.max(1, +opts.minId || 70)) : _posGrad.minId;
         const minLen = opts.minLen !== undefined ? Math.max(5, Math.round(+opts.minLen || 40)) : _posGrad.minLen;
-        const changed = cons !== _posGrad.consensus || minId !== _posGrad.minId || minLen !== _posGrad.minLen;
+        const minScore = opts.minScore !== undefined ? Math.max(0, Math.round(+opts.minScore || 0)) : _posGrad.minScore;
+        const changed = cons !== _posGrad.consensus || minId !== _posGrad.minId || minLen !== _posGrad.minLen || minScore !== _posGrad.minScore;
         _posGrad.consensus = cons;
         _posGrad.consName = opts.name || '';
         _posGrad.minId = minId;
         _posGrad.minLen = minLen;
+        _posGrad.minScore = minScore;
         if (changed) {
             _posGrad.jobId++;
             _posGrad.version++;
@@ -681,7 +683,8 @@ function _posGradApplyFromModal() {
     cons = cons.replace(/[^A-Za-z]/g, '');
     if (cons.length < 10) { _posGradStatus('The consensus needs at least 10 residues.'); return; }
     setPositionGradient({ on: true, consensus: cons, name,
-        minId: document.getElementById('posGradMinId')?.value, minLen: document.getElementById('posGradMinLen')?.value });
+        minId: document.getElementById('posGradMinId')?.value, minLen: document.getElementById('posGradMinLen')?.value,
+        minScore: document.getElementById('posGradMinScore')?.value });
     const m = document.getElementById('posGradModal');
     if (m) m.style.display = 'none';
     _posGradRepeatResults();
@@ -713,6 +716,8 @@ function _posGradFillRows() {
     const id = document.getElementById('posGradMinId'), len = document.getElementById('posGradMinLen');
     if (id) id.value = _posGrad.minId;
     if (len) len.value = _posGrad.minLen;
+    const sc = document.getElementById('posGradMinScore');
+    if (sc) sc.value = _posGrad.minScore;
 }
 function _posGradInRepeats() {
     const m = document.getElementById('repeatFinderModal');
@@ -879,12 +884,17 @@ function _posGradFromTandem() {
     if (paste) paste.value = `>${name.replace(/\s+/g, '_')}\n${cons}`;
     const src = document.querySelector('input[name="posGradSource"][value="paste"]');
     if (src) src.checked = true;
+    // Min score: never stricter than Min length + Min identity (score of a gapless match exactly at both:
+    // 2 per identity, -2 per mismatch), capped at the default 40; a short unit cannot reach 40.
+    const minScore = Math.min(40, Math.max(0, Math.floor(2 * minLen * (2 * _posGrad.minId / 100 - 1))));
     const len = document.getElementById('posGradMinLen');
     if (len) len.value = minLen;
+    const sc = document.getElementById('posGradMinScore');
+    if (sc) sc.value = minScore;
     const mode = document.querySelector('input[name="repeatMode"][value="posgrad"]');
     if (mode) { mode.checked = true; _syncRepeatFinderModeUI(); }
-    setPositionGradient({ on: true, consensus: cons, name, minId: _posGrad.minId, minLen });
-    showMessage(`Consensus = the tandem unit (${unit.length} nt) of ${r.seqName || 'the array'}, started at its alphabetically first rotation (a tandem unit has no natural start); Min length set to ${minLen}. Replace it in the form shown.`, 7000);
+    setPositionGradient({ on: true, consensus: cons, name, minId: _posGrad.minId, minLen, minScore });
+    showMessage(`Consensus = the tandem unit (${unit.length} nt) of ${r.seqName || 'the array'}, started at its alphabetically first rotation (a tandem unit has no natural start); Min length set to ${minLen}, Min score to ${minScore}. Replace it in the form shown.`, 7000);
 }
 
 // ---- Residue overlay: every mark a residue can carry, combined by one rule ----

@@ -1235,6 +1235,7 @@
             <div style="font-size: 12px; margin-top: 8px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
                 <label title="A match is kept when at least this share of its alignment columns are identical (gaps count as columns)">Min identity <input type="number" id="posGradMinId" min="1" max="100" value="70" style="width: 52px;"> %</label>
                 <label title="A match is kept when it covers at least this many residues of the row">Min length <input type="number" id="posGradMinLen" min="5" max="100000" value="40" style="width: 64px;"> nt</label>
+                <label title="A match is kept when its alignment score (match +2, mismatch -2, gap of k: 6 + 3k) is at least this. 40 removed every chance match in 1 Mb of random sequence for consensus lengths 100-1000 nt (highest chance score 36) and kept every monomer found by the 2022 forJalView.sh run (lowest 44)">Min score <input type="number" id="posGradMinScore" min="0" max="100000" value="40" style="width: 64px;"></label>
                 <span style="color:#777;" title="Smith-Waterman scores used for every match">Scores: match +2, mismatch -2, gap 6 + 3 per base</span>
             </div>
             <div id="posGradModalStatus" style="font-size: 11px; color: #555; margin-top: 6px; min-height: 14px;"></div>
@@ -1582,7 +1583,7 @@ B: -</pre>
     <script src="realign-region.js?v=5"></script>
     <script src="genome-fasta.js?v=2"></script>
     <script src="genome-window.js?v=4"></script>
-    <script src="script.js?v=425"></script>
+    <script src="script.js?v=426"></script>
     <script src="genome-view.js?v=6"></script>
     <script src="a11y.js?v=3"></script>
     <script src="tree-draw.js?v=179"></script>
