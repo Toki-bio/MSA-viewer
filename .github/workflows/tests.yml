@@ -32,3 +32,12 @@ jobs:
       - run: npm ci
       - name: Run all suites
         run: npm test
+        env:
+          SAVE_SHOTS: '1'   # the Highlight-diffs check writes both screenshots to the temp folder when they differ
+      - name: Keep differing Highlight-diffs screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: highlight-diffs-shots
+          path: /tmp/_hd_*.png
+          if-no-files-found: ignore
