@@ -2875,11 +2875,18 @@ check('Selection speed: column click and 150 rows on 98k spans (largest full DOM
 // Highlight diffs (and its threshold) now update the page in place instead of redrawing it.
 // The result must be exactly what a redraw draws: same screenshot, in Block and Full mode,
 // switching on, changing the threshold, switching off; and no redraw may happen.
+// The screenshots cover the alignment area (#alignmentContainer) only (owner approved 2026-12-02): a full
+// redraw repaints the page, and Chrome then anti-aliases the rounded corners of toolbar controls at
+// fractional x (Copy, Save, Edit, Degap, zoom slider) slightly differently (<= 6/255 in 8-56 pixels, no
+// change of any toolbar element's box or style). That failed this check on main since v268 (bisect),
+// although the alignment was pixel-identical. Guard: within each mode the 'on' and 'off' shots must
+// differ, so the area does capture the highlighting.
 check('Highlight diffs: in-place update matches a full redraw exactly', async (page) => {
   const path = require('path');
   await page.setInputFiles('#fileInput', path.join(__dirname, '..', '..', 'examples', 'svk_k4.fa'));
   await page.waitForTimeout(1500);
   const out = {};
+  const shots = {};
   const settle = () => page.waitForTimeout(400);
   for (const mode of ['modeBlocks', 'modeSingle']) {
     await page.evaluate((m) => { const r = document.getElementById(m); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }, mode);
@@ -2895,16 +2902,18 @@ check('Highlight diffs: in-place update matches a full redraw exactly', async (p
     for (const [name, fn] of steps) {
       await page.evaluate(fn); await settle();
       const renders = await page.evaluate(() => (window.__marked.isConnected && window.__marked.__mark === 1) ? 0 : 1);
-      const inPlace = await page.screenshot();
+      const inPlace = await page.locator('#alignmentContainer').screenshot();
       await page.evaluate(() => renderAlignment()); await settle();
-      const redrawn = await page.screenshot();
+      const redrawn = await page.locator('#alignmentContainer').screenshot();
+      shots[mode + ':' + name] = redrawn;
       await mark();
       const diffCols = await page.evaluate(() => state._diffColumns ? state._diffColumns.size : 0);
       out[mode + ':' + name] = { same: inPlace.equals(redrawn), renders, diffCols };
       if (process.env.SAVE_SHOTS && !inPlace.equals(redrawn)) { require('fs').writeFileSync(require('path').join(require('os').tmpdir(), `_hd_${mode}_${name}_a.png`), inPlace); require('fs').writeFileSync(require('path').join(require('os').tmpdir(), `_hd_${mode}_${name}_b.png`), redrawn); }
     }
   }
-  const ok = Object.values(out).every(v => v.same && v.renders === 0)
+  for (const mode of ['modeBlocks', 'modeSingle']) out[mode + ':onDiffersFromOff'] = !shots[mode + ':on'].equals(shots[mode + ':off']);
+  const ok = Object.entries(out).every(([k, v]) => k.endsWith(':onDiffersFromOff') ? v === true : (v.same && v.renders === 0))
     && out['modeBlocks:on'].diffCols > out['modeBlocks:threshold'].diffCols && out['modeBlocks:threshold'].diffCols > 0;
   return { pass: ok, detail: JSON.stringify(out) };
 });
