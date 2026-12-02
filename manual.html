@@ -444,7 +444,7 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
   <p>A feature panel that has an example shows a small <strong>Example</strong> pill (in a window, beside its title bar buttons). A click opens the example in a new tab: the viewer loads the example file, runs the feature, and shows a closable note that says what the result is. The same thing can be opened by a link: <code>?url=&lt;file&gt;&amp;title=&lt;title&gt;&amp;demo=&lt;id&gt;</code>. The ids are <code>kmer</code>, <code>snp</code>, <code>bicluster</code>, <code>trim</code>, <code>autocolour</code>, <code>macse</code>, <code>codon</code>, <code>dotplot</code>, <code>repeats</code>, <code>resites</code>, <code>reads</code> and <code>tree</code>. An id the viewer does not know does nothing. The example files are in the <code>examples</code> folder of the repository.</p>
 
   <h3 id="gs-updates">1.7 Recent Updates</h3>
-  <p><strong>Build v357</strong>: <strong>Position-in-consensus gradient</strong> - Display &gt; Gradient colours every residue by its position in a chosen consensus (a row or a pasted monomer or SINE), found by local alignment on both strands, so each monomer of a tandem array shows the same colour sweep (&sect;5.3.1).</p>
+  <p><strong>Build v357</strong>: <strong>Position-in-consensus gradient</strong> - Display &gt; Gradient colours every residue by its position in a chosen consensus (a row or a pasted monomer or SINE), found by local alignment on both strands, so each monomer of a tandem array shows the same colour sweep. The same settings open from Search and from Repeats (Monomers by consensus; a Tandem unit can be the consensus), and a consensus key window points out every residue at a chosen consensus position (&sect;5.3.1).</p>
   <p><strong>Version 1.34.1</strong> (build v338) and <strong>1.34.0</strong> (build v330). Builds v244 to v338 also changed these things:</p>
   <ul>
     <li><strong>Worked examples</strong> - many feature panels have a small <em>Example</em> pill that opens a ready-made example in a new tab. It uses a link of the form <code>?url=&lt;file&gt;&amp;title=&lt;title&gt;&amp;demo=&lt;id&gt;</code> (and <code>&amp;reads=</code> for the SAM/BAM example). The files come from the <code>examples</code> folder (see &ldquo;Worked examples&rdquo; below).</li>
@@ -1520,8 +1520,13 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     its last base the last colour, with a smooth sweep in between. In a tandem array every monomer shows the
     same sweep, so monomer boundaries, truncated monomers and rearranged parts are easy to see.
   </p>
+  <p>The same settings window opens from three places: <strong>Display &gt; Gradient &gt; Set up...</strong>,
+    <strong>Search &gt; Consensus positions (gradient)...</strong>, and <strong>Repeats &gt; Monomers by consensus</strong>
+    (the Repeat Finder, &sect;9.8), where the form sits inside the panel and a table lists the matches of every row
+    (number, strand, coloured residues, consensus span of each match). The Display menu keeps the on/off checkbox,
+    the legend and the status line.</p>
   <ol>
-    <li>Click <strong>Consensus...</strong>. Choose <strong>A row of the alignment</strong> (its letters
+    <li>Click <strong>Set up...</strong> (or one of the other two entries). Choose <strong>A row of the alignment</strong> (its letters
       without gaps) or paste a sequence (FASTA or bare letters; only the first record is used).</li>
     <li>Set <strong>Min identity</strong> (default 70 %) and <strong>Min length</strong> (default 40 nt), then
       click <strong>Colour</strong>. The checkbox <strong>Position in consensus</strong> turns the colours off
@@ -1539,6 +1544,19 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     The tooltip of a coloured residue says <em>consensus pos N (monomer k, + strand)</em>; monomers are
     numbered along the row. The legend next to the checkbox shows 1 to N; the colours come in 32 steps
     (constant lightness, hue from red-orange through yellow, green and blue to violet).</p>
+  <p><strong>A tandem unit as the consensus.</strong> After <strong>Repeats &gt; Tandem &gt; Find</strong>, the button
+    <strong>Colour monomers by position</strong> above the table takes the unit of the highlighted array (the last one you
+    clicked), or of the longest array, as the consensus. A tandem unit has no natural start (ATG, TGA and GAT describe the
+    same array), so the unit is turned to start at its alphabetically first rotation: the same unit found in different rows
+    then starts at the same base and gets the same colours. Min length is set to 80 % of the unit (at most 40). The message
+    says where the consensus came from; it can be replaced in the form. Units shorter than 10 bases are refused. Partial
+    monomers at the ends of an array shorter than Min length stay uncoloured.</p>
+  <p><strong>Consensus key.</strong> Click the legend, or <strong>Consensus key</strong> in the settings window, to open a
+    small window that shows the consensus itself, every letter in its gradient colour, with the position of every tenth
+    letter above it. It can be moved and resized, and the alignment stays usable. Point at a letter: every residue at that
+    consensus position turns dark (white letter) in the alignment, and the window says how many monomers in how many rows
+    have it. Click a letter to keep that position shown; click it again to release it. The key follows a new consensus and
+    closes when the gradient is turned off.</p>
   <p>Search hits and TSD marks are drawn over the gradient; repeat tints and diagnostic-SNP colours become an
     overline or a letter colour where the gradient takes the fill. The matches are computed once per row in a
     background worker; gap edits only re-map them, editing a row's letters re-searches that row. The gradient is
@@ -2279,7 +2297,9 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
   <h3 id="ac-repeat-finder">9.8 Repeat Finder</h3>
   <p>
     The Repeat Finder searches for tandem, direct, and inverted repeats within loaded sequences
-    (its fourth mode, TSD (SINE), is described in §9.9). Open it with <strong>Repeats</strong> in the
+    (its fourth mode, TSD (SINE), is described in §9.9; its fifth, <strong>Monomers by consensus</strong>, colours
+    every monomer by its position in a consensus and is described in §5.3.1, together with the Tandem button
+    <strong>Colour monomers by position</strong>). Open it with <strong>Repeats</strong> in the
     Actions menu or right-click a sequence and select <strong>Find repeats</strong>.
    The window moves by its title bar, resizes from any edge or corner and maximises with the square button or a double-click on the title; like every movable window it turns semi-transparent while it is being moved.</p>
   <table>
