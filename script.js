@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v356';
+const BUILD_TAG = 'v357';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -460,12 +460,245 @@ function _setSpanSearchClass(span, entry) {
     }
 }
 
+// ---- Position-in-consensus gradient (Display > Gradient; owner's design 2026-12-02) ----
+// Every residue of a row is coloured by its position in one chosen consensus (a satellite monomer or
+// a SINE), 1..N on a continuous colour sweep, so each tandem monomer shows the same sweep and
+// monomer boundaries, truncations and rearrangements stand out. Idea from the owner's 2022
+// forJalView.sh; own code (no Jalview code, no Jalview file format).
+// - posgrad-worker.js finds ALL local Smith-Waterman hits of the consensus in each row, both strands,
+//   and returns per ungapped residue: consensus position (>0), -(neighbouring position) for an
+//   insertion relative to the consensus (no colour), 0 outside hits; and the monomer number.
+// - Results are keyed by the row's UNGAPPED letters, so gap edits only rebuild the column arrays
+//   (O(row length), once per change) and a sequence edit realigns only that row. The column arrays are
+//   cached per sequence object and its gapped string, so a scroll costs one array read per residue.
+// - Colour: 32 steps of an OKLCH hue sweep at fixed lightness (light enough for dark letters), which
+//   keeps the glyph cache (Canvas) and the generated CSS classes (DOM) small.
+// - Fill priority in residueOverlay: search hit > TSD > gradient > repeat tint > dot-plot stretch > SNP.
+const POSGRAD_STEPS = 32;
+const _posGrad = {
+    on: false, consensus: '', consName: '', minId: 70, minLen: 40,
+    results: new Map(),      // ungapped row letters -> { pos: Int16Array, hit: Uint16Array, hits: [...] }
+    pending: new Set(),      // ungapped row letters sent to the worker and not back yet
+    cols: new WeakMap(),     // sequence object -> { seq, pos, hit, hits } (column-indexed)
+    worker: null, jobId: 0, timer: 0, redrawRaf: 0, total: 0, done: 0, palette: null, version: 0
+};
+
+// 32 colours: OKLCH L 0.84, C 0.11, hue 25 -> 305 degrees (red-orange, yellow, green, cyan, blue,
+// violet); constant lightness so letters stay readable and no step looks more important than another
+function _posGradPalette() {
+    if (_posGrad.palette) return _posGrad.palette;
+    const toHex = v => {
+        const c = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+        return Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0');
+    };
+    const out = [];
+    for (let k = 0; k < POSGRAD_STEPS; k++) {
+        const L = 0.84, C = 0.11, h = (25 + 280 * k / (POSGRAD_STEPS - 1)) * Math.PI / 180;
+        const a = C * Math.cos(h), b = C * Math.sin(h);
+        const l_ = L + 0.3963377774 * a + 0.2158037573 * b, m_ = L - 0.1055613458 * a - 0.0638541728 * b, s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+        const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3;
+        out.push('#' + toHex(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)
+            + toHex(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)
+            + toHex(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s));
+    }
+    return (_posGrad.palette = out);
+}
+function _posGradColour(p) {
+    const N = _posGrad.consensus.length || 1;
+    const k = Math.min(POSGRAD_STEPS - 1, Math.max(0, Math.floor((p - 1) * POSGRAD_STEPS / N)));
+    return _posGradPalette()[k];
+}
+function _posGradUngap(seq) {
+    let o = '';
+    for (let i = 0; i < seq.length; i++) { const c = seq[i]; if (c !== '-' && c !== '.') o += c; }
+    return o;
+}
+// Column arrays of one row, or null while its result is being computed (then a run is queued)
+function _posGradColsForRow(row) {
+    const q = state.seqs[row];
+    if (!q || !_posGrad.on || !_posGrad.consensus) return null;
+    const c = _posGrad.cols.get(q);
+    if (c && c.seq === q.seq && c.version === _posGrad.version) return c;
+    const key = _posGradUngap(q.seq);
+    const r = _posGrad.results.get(key);
+    if (!r) { _posGradQueue(key); return null; }
+    const pos = new Int16Array(q.seq.length), hit = new Uint16Array(q.seq.length);
+    for (let i = 0, k = 0; i < q.seq.length; i++) {
+        const ch = q.seq[i];
+        if (ch === '-' || ch === '.') continue;
+        pos[i] = r.pos[k]; hit[i] = r.hit[k]; k++;
+    }
+    const out = { seq: q.seq, version: _posGrad.version, pos, hit, hits: r.hits };
+    _posGrad.cols.set(q, out);
+    return out;
+}
+function _posGradQueue(key) {
+    if (_posGrad.pending.has(key)) return;
+    _posGrad.pending.add(key);
+    _posGrad._queue = _posGrad._queue || [];
+    _posGrad._queue.push(key);
+    if (!_posGrad.timer) _posGrad.timer = setTimeout(_posGradFlush, 30);
+}
+function _posGradFlush() {
+    _posGrad.timer = 0;
+    const keys = _posGrad._queue || [];
+    _posGrad._queue = [];
+    if (!keys.length || !_posGrad.consensus) return;
+    if (!_posGrad.worker) {
+        try { _posGrad.worker = new Worker(`posgrad-worker.js?v=${BUILD_TAG.replace(/^v/, '')}`); }
+        catch (e) { _posGradStatus('Could not start the gradient worker: ' + e.message); return; }
+        _posGrad.worker.onmessage = ({ data }) => _posGradOnMessage(data);
+        _posGrad.worker.onerror = e => _posGradStatus('Gradient worker error: ' + (e.message || e));
+    }
+    _posGrad.total += keys.length;
+    _posGrad.worker.postMessage({ type: 'run', jobId: _posGrad.jobId, consensus: _posGrad.consensus,
+        minId: _posGrad.minId, minLen: _posGrad.minLen, seqs: keys.map(k => ({ key: k, seq: k })) });
+    _posGradStatus(`aligning ${_posGrad.done}/${_posGrad.total} rows...`);
+}
+function _posGradOnMessage(d) {
+    if (d.jobId !== _posGrad.jobId) return;    // a result for an older consensus or threshold
+    if (d.type === 'result') {
+        _posGrad.results.set(d.key, { pos: d.pos, hit: d.hit, hits: d.hits });
+        _posGrad.pending.delete(d.key);
+        _posGrad.done++;
+        _posGradScheduleRedraw();
+    } else if (d.type === 'progress') {
+        _posGradStatus(`aligning ${_posGrad.done}/${_posGrad.total} rows...`);
+    } else if (d.type === 'done') {
+        if (!_posGrad.pending.size) _posGradStatus(_posGradSummary());
+    }
+}
+function _posGradSummary() {
+    let rows = 0, mon = 0, plus = 0, minus = 0;
+    for (const q of state.seqs) {
+        const r = _posGrad.results.get(_posGradUngap(q.seq));
+        if (!r) continue;
+        if (r.hits.length) rows++;
+        mon += r.hits.length;
+        r.hits.forEach(h => { if (h.strand === '+') plus++; else minus++; });
+    }
+    return `${mon} match${mon === 1 ? '' : 'es'} in ${rows} of ${state.seqs.length} rows (${plus} +, ${minus} -)`;
+}
+function _posGradScheduleRedraw() {
+    if (_posGrad.redrawRaf) return;
+    _posGrad.redrawRaf = requestAnimationFrame(() => { _posGrad.redrawRaf = 0; syncResidueOverlays(); });
+}
+function _posGradStatus(t) {
+    const s = document.getElementById('posGradStatus');
+    if (s) { s.textContent = t || ''; s.title = t || ''; }
+    const m = document.getElementById('posGradModalStatus');
+    if (m) m.textContent = t || '';
+}
+function _posGradLegend() {
+    const lg = document.getElementById('posGradLegend');
+    if (!lg) return;
+    const pal = _posGradPalette();
+    const N = _posGrad.consensus.length;
+    lg.style.display = _posGrad.on && N ? 'inline-flex' : 'none';
+    const bar = lg.querySelector('.posgrad-bar');
+    if (bar) bar.style.background = `linear-gradient(to right, ${pal.map((c, i) => `${c} ${(100 * i / pal.length).toFixed(2)}% ${(100 * (i + 1) / pal.length).toFixed(2)}%`).join(', ')})`;
+    const end = lg.querySelector('.posgrad-end');
+    if (end) end.textContent = String(N || 'N');
+    lg.title = N ? `Position in ${_posGrad.consName || 'the consensus'}: 1 (left) to ${N} (right); ${POSGRAD_STEPS} colour steps of ${Math.max(1, Math.round(N / POSGRAD_STEPS))} positions; residues outside a match and insertions stay uncoloured` : '';
+}
+// Turn on with a consensus (sequence letters, a name), thresholds; or off
+function setPositionGradient(opts) {
+    if (opts && opts.consensus !== undefined) {
+        const cons = String(opts.consensus).replace(/[^A-Za-z]/g, '').toUpperCase();
+        const minId = opts.minId !== undefined ? Math.min(100, Math.max(1, +opts.minId || 70)) : _posGrad.minId;
+        const minLen = opts.minLen !== undefined ? Math.max(5, Math.round(+opts.minLen || 40)) : _posGrad.minLen;
+        const changed = cons !== _posGrad.consensus || minId !== _posGrad.minId || minLen !== _posGrad.minLen;
+        _posGrad.consensus = cons;
+        _posGrad.consName = opts.name || '';
+        _posGrad.minId = minId;
+        _posGrad.minLen = minLen;
+        if (changed) {
+            _posGrad.jobId++;
+            _posGrad.version++;
+            _posGrad.results.clear(); _posGrad.pending.clear(); _posGrad._queue = [];
+            _posGrad.total = 0; _posGrad.done = 0;
+        }
+    }
+    _posGrad.on = !!(opts ? (opts.on ?? true) : false) && !!_posGrad.consensus;
+    _posGrad.version++;
+    const cb = document.getElementById('posGradToggle');
+    if (cb) cb.checked = _posGrad.on;
+    _posGradLegend();
+    if (_posGrad.on) {
+        state.seqs.forEach((_, i) => _posGradColsForRow(i));   // queue every row now (not only the visible ones)
+        if (!_posGrad.pending.size) _posGradStatus(_posGradSummary());
+    } else _posGradStatus(_posGrad.consensus ? 'off' : '');
+    syncResidueOverlays();
+}
+function _posGradTooltip(cols, pos) {
+    const p = cols.pos[pos], k = cols.hit[pos];
+    if (!k) return '';
+    const h = cols.hits[k - 1];
+    const strand = h ? (h.strand === '+' ? '+ strand' : '- strand') : '';
+    return p > 0 ? `consensus pos ${p} (monomer ${k}, ${strand})` : `insertion next to consensus pos ${-p} (monomer ${k}, ${strand})`;
+}
+function _posGradOpenSetup() {
+    const sel = document.getElementById('posGradRowSelect');
+    if (sel) {
+        const keep = sel.value;
+        sel.innerHTML = '';
+        state.seqs.forEach((q, i) => {
+            const o = document.createElement('option');
+            o.value = String(i);
+            o.textContent = `${i + 1}. ${q.header}`.slice(0, 90);
+            sel.appendChild(o);
+        });
+        if (keep && +keep < state.seqs.length) sel.value = keep;
+    }
+    const id = document.getElementById('posGradMinId'), len = document.getElementById('posGradMinLen');
+    if (id) id.value = _posGrad.minId;
+    if (len) len.value = _posGrad.minLen;
+    _posGradStatus(_posGrad.consensus ? (_posGrad.on ? _posGradSummary() : 'off') : '');
+    showExclusiveModal('posGradModal');
+}
+function _posGradApplyFromModal() {
+    const src = document.querySelector('input[name="posGradSource"]:checked')?.value || 'row';
+    let cons = '', name = '';
+    if (src === 'row') {
+        const i = +(document.getElementById('posGradRowSelect')?.value || 0);
+        const q = state.seqs[i];
+        if (q) { cons = _posGradUngap(q.seq); name = q.header; }
+    } else {
+        const txt = document.getElementById('posGradPaste')?.value || '';
+        const lines = txt.split(/\r?\n/);
+        const hdr = lines.find(l => l.startsWith('>'));
+        name = hdr ? hdr.slice(1).trim().split(/\s+/)[0] : 'pasted consensus';
+        // the first FASTA record only
+        let seen = false;
+        for (const l of lines) { if (l.startsWith('>')) { if (seen) break; seen = true; continue; } cons += l; }
+    }
+    cons = cons.replace(/[^A-Za-z]/g, '');
+    if (cons.length < 10) { _posGradStatus('The consensus needs at least 10 residues.'); return; }
+    setPositionGradient({ on: true, consensus: cons, name,
+        minId: document.getElementById('posGradMinId')?.value, minLen: document.getElementById('posGradMinLen')?.value });
+    const m = document.getElementById('posGradModal');
+    if (m) m.style.display = 'none';
+}
+function _posGradInit() {
+    const cb = document.getElementById('posGradToggle');
+    if (cb) cb.addEventListener('change', () => {
+        if (cb.checked && !_posGrad.consensus) { cb.checked = false; _posGradOpenSetup(); return; }
+        setPositionGradient({ on: cb.checked });
+    });
+    document.getElementById('posGradSetupBtn')?.addEventListener('click', _posGradOpenSetup);
+    document.getElementById('posGradApply')?.addEventListener('click', _posGradApplyFromModal);
+    document.getElementById('posGradClose')?.addEventListener('click', () => { const m = document.getElementById('posGradModal'); if (m) m.style.display = 'none'; });
+    document.getElementById('posGradPaste')?.addEventListener('input', () => { const r = document.querySelector('input[name="posGradSource"][value="paste"]'); if (r) r.checked = true; });
+    document.getElementById('posGradRowSelect')?.addEventListener('change', () => { const r = document.querySelector('input[name="posGradSource"][value="row"]'); if (r) r.checked = true; });
+    _posGradLegend();
+}
+
 // ---- Residue overlay: every mark a residue can carry, combined by one rule ----
 // Search hits, TSD marks, repeat highlights and SNP-group letters used to be drawn by three
 // mechanisms (CSS classes with !important, inline !important styles, painting once), so which
 // one showed was decided by selector specificity and by which feature ran last. Now one
 // function decides, for DOM and Canvas alike:
-//   fill (first wins): search hit > TSD colour > repeat tint > SNP letter
+//   fill (first wins): search hit > TSD colour > position-in-consensus gradient > repeat tint > SNP letter
 //   text channels, always added: TSD -> bold + a second font (sans-serif), plus underline for
 //   the "bold" style; restriction site -> italic; trimmed residue -> line-through.
 //   A mark whose fill is taken keeps a text channel: a repeat -> overline in its colour, an
@@ -485,9 +718,10 @@ function _overlayRowCtx(row) {
         dotReg: state.dotRegionMarks?.size ? state.dotRegionMarks.get(row) : null,   // a dot-plot stretch shown here
         rep: state.repeatHighlights?.size ? _repeatColsForRow(row) : _EMPTY_HITS,
         snp: !!state._clusterCharMap,
-        trim: state.trimBoundaries || null
+        trim: state.trimBoundaries || null,
+        pg: _posGrad.on ? _posGradColsForRow(row) : null   // position-in-consensus gradient (column arrays)
     };
-    ctx.any = !!(ctx.hits.size || ctx.tsd?.size || ctx.tsdPrev?.size || ctx.dotReg?.size || ctx.rep.size || ctx.snp);
+    ctx.any = !!(ctx.hits.size || ctx.tsd?.size || ctx.tsdPrev?.size || ctx.dotReg?.size || ctx.rep.size || ctx.snp || (ctx.pg && ctx.pg.hits.length));
     return ctx;
 }
 
@@ -504,9 +738,11 @@ function residueOverlay(ctx, pos, base) {
     const dotReg = !!ctx.dotReg?.has(pos);
     const rep = ctx.rep.get(pos);
     const snp = ctx.snp ? _clusterCharDiag(ctx.header, pos, base) : null;
-    if (!hit && !tsd && !tsdPrev && !dotReg && !rep && !snp) return null;
+    const pgk = ctx.pg ? ctx.pg.hit[pos] : 0;   // monomer number (0: outside every match)
+    if (!hit && !tsd && !tsdPrev && !dotReg && !rep && !snp && !pgk) return null;
     const o = { bg: null, fg: null, bold: false, sans: false, italic: false, deco: [], decoColor: null,
         titles: [], hit: hit || null, tsd, tsdPrev, dotReg, rep: rep || null, snp, covered: [] };
+    let pgBg = '';
     if (hit) {
         o.bg = hit.color || '#ffcc00';
         o.fg = '#000';
@@ -526,6 +762,14 @@ function residueOverlay(ctx, pos, base) {
     if (tsdPrev) {
         o.titles.push('TSD found (not marked yet)');
         if (!o.bg) { o.bg = _tsdColour() + '55'; o.fg = '#111'; }   // a third of the mark's strength
+    }
+    if (pgk) {
+        o.titles.push(_posGradTooltip(ctx.pg, pos));
+        const p = ctx.pg.pos[pos];
+        if (p > 0) {   // an insertion relative to the consensus keeps no colour
+            pgBg = _posGradColour(p);
+            if (!o.bg) { o.bg = pgBg; o.fg = '#111'; } else o.covered.push('gradient');
+        }
     }
     if (rep) {
         o.titles.push('repeat region');
@@ -550,7 +794,7 @@ function residueOverlay(ctx, pos, base) {
     if (o.deco.length && ctx.trim && (pos <= ctx.trim.leftTrimEnd || pos >= ctx.trim.rightTrimStart)) o.deco.push('line-through');
     // Same marks -> same look: the class list is computed once per combination
     o.key = (hit ? hit.className : '') + '|' + (tsd ? state.tsdMarkStyle + _tsdColour() : '') + (tsdPrev ? 'P' + _tsdColour() : '') + (dotReg ? 'D' + DOT_REGION_TINT : '') + '|' + (rep || '')
-        + '|' + (snp ? snp.bg + snp.fg + snp.color : '') + '|' + o.deco.join(',');
+        + '|' + (snp ? snp.bg + snp.fg + snp.color : '') + '|' + o.deco.join(',') + (pgBg ? '|G' + pgBg : '');
     return o;
 }
 
@@ -2609,7 +2853,8 @@ const EXCLUSIVE_MODAL_IDS = [
     'addSeqModal',
     'dotPlotModal',
     'repeatFinderModal',
-    'treeBuilderModal'
+    'treeBuilderModal',
+    'posGradModal'
     // statsModal is not here: it is a non-blocking window that can stay docked beside the alignment
 ];
 
@@ -30436,6 +30681,7 @@ function initializeAppUI() {
     _linkInit();
     _foldDomInit();
     _paneInit();
+    _posGradInit();
 
     updateControlsOffset();
     const controls = el('controls');

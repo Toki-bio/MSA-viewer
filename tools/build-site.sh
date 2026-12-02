@@ -16,7 +16,7 @@ APP_FILES=(
   script.js genome-fasta.js genome-window.js genome-view.js a11y.js ab1-parser.js bam-parser.js block-bicluster.js block-mask.js
   chromatogram-viewer.js cluster.js kmer-tree.js peel.js realign-region.js sample-call.js variant-effect.js tree-draw.js finder.js
   mafft-wasm.js mafft-worker.js disttbfast.js disttbfast.wasm
-  blast-worker.js doter-worker.js doter-word-worker.js
+  blast-worker.js doter-worker.js doter-word-worker.js posgrad-worker.js
   codon-align-worker.js codon-align.js
   macse-worker.js macse-align.js macse-dp-wasm.js
   example-colour-names.fa

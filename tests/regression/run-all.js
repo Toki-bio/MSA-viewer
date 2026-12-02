@@ -19827,6 +19827,71 @@ check('Annotation follows edits: two residues deleted with the Type tool (Canvas
   return { pass, detail: JSON.stringify({ bar1, row, feats, bed }) };
 });
 
+// Position-in-consensus gradient (new in v357, owner's design 2026-12-02): Display > Gradient > Consensus...,
+// a pasted monomer, Colour. Row 0 holds two plus-strand monomers, row 1 one minus-strand monomer, row 2 none.
+// Checked on what is painted: span background in Full and Block, canvas pixels in Canvas; then the checkbox
+// turns it off. Known answer: residue 1 of each plus monomer = consensus pos 1 (first colour), its last
+// residue = pos 60 (last colour); the minus monomer's first residue is consensus pos 60.
+function pgFixture() {
+  let s = 99;
+  const r = n => { let o = ''; for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) % 2147483648; o += 'ACGT'[Math.floor(s / 2147483648 * 4)]; } return o; };
+  const C = r(60);
+  const rc = C.split('').reverse().map(c => ({ A: 'T', C: 'G', G: 'C', T: 'A' })[c]).join('');
+  const rows = [r(20) + C + C + r(20), r(20) + rc + r(20) + '-'.repeat(60), r(140)];
+  return { C, fasta: rows.map((q, i) => `>pg${i}\n${q}\n`).join('') };
+}
+check('Position-in-consensus gradient: a pasted monomer colours every monomer on both strands in Full, Block and Canvas', async (page) => {
+  const { C, fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await auditOpenSection(page, 'display');
+  await page.click('#posGradSetupBtn');
+  await page.waitForSelector('#posGradModal', { state: 'visible' });
+  await page.fill('#posGradPaste', '>mono\n' + C);
+  await page.click('#posGradApply');
+  await page.waitForFunction(() => /matches? in/.test(document.getElementById('posGradStatus').textContent), null, { timeout: 15000 });
+  const status = await page.evaluate(() => document.getElementById('posGradStatus').textContent);
+  const pal = await page.evaluate(() => _posGradPalette());
+  const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const near = (a, b) => a && b && a.every((v, i) => Math.abs(v - b[i]) <= 6);
+  // [row, column, expected colour index or -1 = no gradient colour]
+  const probes = [[0, 20, 0], [0, 79, 31], [0, 80, 0], [0, 139, 31], [0, 5, -1], [1, 20, 31], [1, 79, 0], [2, 50, -1]];
+  const out = {};
+  for (const mode of ['full', 'block', 'canvas']) {
+    await setMode(page, mode);
+    await page.waitForTimeout(500);
+    const got = await page.evaluate((probes) => probes.map(([row, col]) => {
+      if (el('modeCanvas').checked) {
+        const c = el('alignmentCanvas'), d = devicePixelRatio || 1, b = c.getBoundingClientRect();
+        const cc = _canvasCellClient(row, _canvasColToSlot(col));
+        const v = c.getContext('2d').getImageData(Math.round((cc.x - b.left + 1) * d), Math.round((cc.y - b.top + 1) * d), 1, 1).data;
+        return { rgb: [v[0], v[1], v[2]], title: residueOverlay(_overlayRowCtx(row), col, 'A')?.titles.join(' | ') || '' };
+      }
+      const sp = document.querySelector(`.seq-line[data-seq-index="${row}"] .seq-data > span[data-pos="${col}"]`);
+      if (!sp) return null;
+      const m = getComputedStyle(sp).backgroundColor.match(/\d+/g);
+      return { rgb: m ? m.slice(0, 3).map(Number) : null, title: sp.title || '' };
+    }), probes);
+    const bad = [];
+    probes.forEach(([row, col, k], i) => {
+      const g = got[i];
+      if (!g) { bad.push(`${row}:${col} not drawn`); return; }
+      const isPal = pal.findIndex(p => near(g.rgb, hexRgb(p)));
+      if (k >= 0 ? !near(g.rgb, hexRgb(pal[k])) : isPal >= 0) bad.push(`${row}:${col} rgb ${g.rgb} (want ${k >= 0 ? pal[k] : 'no gradient'})`);
+    });
+    out[mode] = { bad, t0: got[0] && got[0].title, t5: got[5] && got[5].title };
+  }
+  // off: the checkbox (real click) removes the colour
+  await auditOpenSection(page, 'display');
+  await page.click('#posGradToggle');
+  await page.waitForTimeout(400);
+  const offPx = await page.evaluate(() => { const c = el('alignmentCanvas'), d = devicePixelRatio || 1, b = c.getBoundingClientRect();
+    const cc = _canvasCellClient(0, _canvasColToSlot(20)); const v = c.getContext('2d').getImageData(Math.round((cc.x - b.left + 1) * d), Math.round((cc.y - b.top + 1) * d), 1, 1).data; return [v[0], v[1], v[2]]; });
+  const offOk = !near(offPx, hexRgb(pal[0])) && !(await page.evaluate(() => el('posGradToggle').checked));
+  const titlesOk = /consensus pos 1 \(monomer 1, \+ strand\)/.test(out.full.t0) && /consensus pos 60 \(monomer 1, - strand\)/.test(out.full.t5) && /consensus pos 1 \(monomer 1, \+ strand\)/.test(out.canvas.t0);
+  const pass = /^3 matches in 2 of 3 rows \(2 \+, 1 -\)$/.test(status) && !out.full.bad.length && !out.block.bad.length && !out.canvas.bad.length && titlesOk && offOk;
+  return { pass, detail: JSON.stringify({ status, out, offPx, offOk, titlesOk }) };
+});
+
 async function main() {
   const { server, baseUrl } = await start();
   const results = [];

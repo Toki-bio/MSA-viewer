@@ -279,6 +279,13 @@
                                     <option value="aa-jalview">Amino Acid: Jalview-like</option>
                                 </select>
                             </div>
+                            <div id="posGradRow" style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;">
+                                <span style="font-size:10px;font-weight:bold;width:70px;text-align:right;">Gradient</span>
+                                <label style="font-size:10px;white-space:nowrap;" title="Colour every residue by its position in a chosen consensus (a satellite monomer or a SINE), found by local alignment on both strands; each monomer shows the same colour sweep"><input type="checkbox" id="posGradToggle" title="Colour every residue by its position in a chosen consensus (a satellite monomer or a SINE), found by local alignment on both strands; each monomer shows the same colour sweep"> Position in consensus</label>
+                                <button type="button" id="posGradSetupBtn" style="height:18px;font-size:10px;padding:0 5px;" title="Choose the consensus (a row or a pasted sequence) and the minimum identity and length of a match">Consensus...</button>
+                                <span id="posGradLegend" style="display:none;align-items:center;gap:3px;font-size:10px;"><span>1</span><span class="posgrad-bar" style="display:inline-block;width:90px;height:10px;border:1px solid #999;"></span><span class="posgrad-end">N</span></span>
+                                <span id="posGradStatus" style="font-size:10px;color:#555;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1209,6 +1216,32 @@
         </div>
     </div>
 
+    <!-- Position-in-consensus gradient: choose the consensus -->
+    <div id="posGradModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 10001; overflow: auto;">
+        <div style="background: white; margin: 50px auto; padding: 20px; max-width: 640px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+            <h2 style="margin-top: 0;">Position in consensus</h2>
+            <p style="font-size: 12px; color: #555;">Every residue is coloured by its position in the consensus, from 1 to its last base. Each row is searched for all local matches of the consensus on both strands (minus-strand matches are numbered on the consensus strand), so every monomer of a tandem array shows the same colour sweep. Residues outside a match, and residues inserted relative to the consensus, stay uncoloured.</p>
+            <div style="font-size: 12px; margin-bottom: 6px;">
+                <label title="Use the letters of one row of the alignment (gaps removed)"><input type="radio" name="posGradSource" value="row" checked> A row of the alignment:</label>
+                <select id="posGradRowSelect" style="font-size: 12px; max-width: 420px;" title="The row whose letters (gaps removed) are the consensus"></select>
+            </div>
+            <div style="font-size: 12px; margin-bottom: 4px;">
+                <label title="Paste a monomer or SINE consensus (FASTA or bare letters; only the first record is used)"><input type="radio" name="posGradSource" value="paste"> A pasted sequence (FASTA or letters):</label>
+            </div>
+            <textarea id="posGradPaste" placeholder=">monomer&#10;ACGT..." style="width: 100%; height: 110px; font-family: 'Courier New', monospace; font-size: 12px; resize: vertical; box-sizing: border-box;" title="Paste a monomer or SINE consensus (FASTA or bare letters; only the first record is used)"></textarea>
+            <div style="font-size: 12px; margin-top: 8px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+                <label title="A match is kept when at least this share of its alignment columns are identical (gaps count as columns)">Min identity <input type="number" id="posGradMinId" min="1" max="100" value="70" style="width: 52px;"> %</label>
+                <label title="A match is kept when it covers at least this many residues of the row">Min length <input type="number" id="posGradMinLen" min="5" max="100000" value="40" style="width: 64px;"> nt</label>
+                <span style="color:#777;" title="Smith-Waterman scores used for every match">Scores: match +2, mismatch -2, gap 6 + 3 per base</span>
+            </div>
+            <div id="posGradModalStatus" style="font-size: 11px; color: #555; margin-top: 6px; min-height: 14px;"></div>
+            <div style="margin-top: 8px; text-align: right;">
+                <button id="posGradApply" style="padding: 4px 16px; font-size: 13px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer;" title="Find the matches in every row and colour them">Colour</button>
+                <button id="posGradClose" style="padding: 4px 16px; font-size: 13px; margin-left: 8px;" title="Close without changing the gradient">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Dot-Plot Modal -->
     <div id="dotPlotModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.6);z-index:10002;overflow:hidden;">
         <div id="dotPlotDialog" class="dot-window">
@@ -1525,7 +1558,7 @@ B: -</pre>
     <script src="realign-region.js?v=5"></script>
     <script src="genome-fasta.js?v=2"></script>
     <script src="genome-window.js?v=4"></script>
-    <script src="script.js?v=422"></script>
+    <script src="script.js?v=423"></script>
     <script src="genome-view.js?v=6"></script>
     <script src="a11y.js?v=3"></script>
     <script src="tree-draw.js?v=179"></script>

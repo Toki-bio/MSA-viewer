@@ -114,6 +114,7 @@ const SUITES = [
   { name: 'unit: per-check time limit', args: ['tests/unit/check-timeout.test.js'] },
   { name: 'unit: sleep detection and retry after sleep', args: ['tests/unit/sleep-watch.test.js'] },
   { name: 'unit: resume progress file', args: ['tests/unit/resume.test.js'] },
+  { name: 'unit: position-in-consensus gradient finds every monomer, both strands', args: ['tests/unit/posgrad.test.js'] },
   { name: 'release version consistency', args: ['tests/meta/version.test.js'] },
   { name: 'cache-busting numbers in index.html', args: ['tests/meta/cache-bust.test.js'] },
   { name: 'the public site waits for the tests', args: ['tests/meta/workflows.test.js'] },
