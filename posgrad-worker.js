@@ -128,8 +128,36 @@ function pgTrace(tb, W, i, j, score, q, s, from) {
         }
     }
     // pairs were pushed end -> start; reverse into start -> end order
-    const P = new Int32Array(pairs.length);
-    for (let k = 0, L = pairs.length; k < L; k += 2) { P[L - 2 - k] = pairs[k]; P[L - 1 - k] = pairs[k + 1]; }
+    const Pall = new Int32Array(pairs.length);
+    for (let k = 0, L = pairs.length; k < L; k += 2) { Pall[L - 2 - k] = pairs[k]; Pall[L - 1 - k] = pairs[k + 1]; }
+    // Trim the tail to the highest running score. A column peak further right than the true end of a
+    // match is the same path carried on through non-matching residues with a falling (still positive)
+    // score; a local alignment never ends on a stretch that lowers its score. Without this a match just
+    // under Min length was padded with non-homologous residues until it passed (owner approved fix
+    // 2026-12-02; GLM adversarial test t10/t13/t19).
+    let run = 0, bestRun = 0, bestEnd = 0, prevGap = 0;   // prevGap: 0 none, 2 gap in row, 3 gap in consensus
+    for (let k = 0; k < Pall.length; k += 2) {
+        const qi = Pall[k], sj = Pall[k + 1];
+        if (qi >= 0 && sj >= 0) {
+            const qc = q[qi], sc = s[sj];
+            run += (qc === 0 || sc === 0) ? PG_MISMATCH : (qc === 15 || sc === 15) ? 0 : (qc & sc) ? PG_MATCH : PG_MISMATCH;
+            prevGap = 0;
+        } else {
+            const g = qi >= 0 ? 2 : 3;
+            run -= (prevGap === g) ? PG_GAP_EXT : PG_GAP_OPEN + PG_GAP_EXT;
+            prevGap = g;
+        }
+        if (run > bestRun) { bestRun = run; bestEnd = k + 2; }
+    }
+    const P = bestEnd < Pall.length ? Pall.slice(0, bestEnd) : Pall;
+    if (P !== Pall) {
+        ident = 0; cols = P.length >> 1;
+        for (let k = 0; k < P.length; k += 2) {
+            const qi = P[k], sj = P[k + 1];
+            if (qi >= 0 && sj >= 0) { const qc = q[qi], sc = s[sj]; if (qc !== 0 && sc !== 0 && qc !== 15 && sc !== 15 && (qc & sc)) ident++; }
+        }
+        score = bestRun;
+    }
     let sFrom = -1, sTo = -1;
     for (let k = 1; k < P.length; k += 2) if (P[k] >= 0) { if (sFrom < 0) sFrom = P[k]; sTo = P[k] + 1; }
     return { score, sFrom, sTo, pairs: P, ident, cols };
