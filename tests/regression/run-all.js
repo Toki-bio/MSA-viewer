@@ -19968,6 +19968,168 @@ check('Position-in-consensus gradient: Search and Repeats open the one form; Tan
   return { pass, detail: JSON.stringify(o) };
 });
 
+// ---- v359 audit fixes (owner approved 2026-12-02; GLM audit ids in the comments). Each check was written first and
+// seen to FAIL on v358. They drive the page through setPositionGradient / the form and read the page's own state.
+const pgSwallowWorker = page => page.evaluate(() => { window.__RealWorker = window.Worker; window.Worker = class extends window.__RealWorker { postMessage() {} }; });   // a worker that never answers
+const pgRestoreWorker = page => page.evaluate(() => { if (window.__RealWorker) window.Worker = window.__RealWorker; });
+const pgIdle = (page, ms = 15000) => page.waitForFunction(() => _posGrad.total > 0 && !_posGrad.pending.size && _posGrad.done === _posGrad.total, null, { timeout: ms });
+check('Position-in-consensus gradient: fix1 a dead worker clears pending, says "search failed", and Colour again re-runs', async (page) => {
+  // v358: onerror only set a status; the rows stayed pending forever and nothing could re-run (GLM id 1)
+  const { C, fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await pgSwallowWorker(page);
+  await page.evaluate(C => setPositionGradient({ on: true, consensus: C, name: 'm' }), C);
+  await page.waitForFunction(() => _posGrad.worker && _posGrad.pending.size > 0, null, { timeout: 5000 });
+  await page.evaluate(() => _posGrad.worker.dispatchEvent(new ErrorEvent('error', { message: 'boom' })));
+  const after = await page.evaluate(() => ({ pending: _posGrad.pending.size, worker: _posGrad.worker === null, queue: (_posGrad._queue || []).length, status: document.getElementById('posGradStatus').textContent }));
+  await pgRestoreWorker(page);
+  await page.evaluate(() => setPositionGradient({ on: true }));    // the Colour path with the same settings
+  await pgIdle(page);
+  const again = await page.evaluate(() => document.getElementById('posGradStatus').textContent);
+  const pass = after.pending === 0 && after.worker && after.queue === 0 && /^search failed: boom/.test(after.status) && /^3 matches in 2 of 3 rows/.test(again);
+  return { pass, detail: JSON.stringify({ after, again }) };
+});
+check('Position-in-consensus gradient: fix2 key-window counts are computed once (hover reads arrays, no scan of the rows) and follow row changes', async (page) => {
+  // v358: _posGradCountAt scanned every column of every row on each hover (GLM ids 3, 9, 10)
+  const { C, fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await page.evaluate(C => setPositionGradient({ on: true, consensus: C, name: 'm' }), C);
+  await pgIdle(page);
+  await page.evaluate(() => _posGradKeyOpen());
+  // independent oracle: brute-force scan of the column arrays, done here in the test
+  const brute = () => page.evaluate(() => { const o = {}; for (const p of [1, 30, 60]) { let rows = 0, mon = 0, res = 0;
+    state.seqs.forEach((_, i) => { const c = _posGradColsForRow(i); if (!c) return; const seen = new Set(); for (let k = 0; k < c.pos.length; k++) if (c.pos[k] === p) { res++; seen.add(c.hit[k]); } if (seen.size) { rows++; mon += seen.size; } });
+    o[p] = { rows, mon, res }; } return o; });
+  // the same counts as the key window reads them, counting how often a row's columns are scanned
+  const fast = () => page.evaluate(() => { const real = _posGradColsForRow; let calls = 0; window._posGradColsForRow = (...a) => { calls++; return real(...a); };
+    const o = {}; for (const p of [1, 30, 60, 1, 30]) o[p] = _posGradCountAt(p); window._posGradColsForRow = real; return { o, calls }; });
+  const b0 = await brute(), f0 = await fast();
+  await page.hover('#posGradKeySeq .pgk-l[data-p="30"]'); await page.waitForTimeout(250);
+  const info = await page.evaluate(() => document.getElementById('posGradKeyInfo').textContent);
+  await page.evaluate(() => { state.seqs.splice(0, 1); renderAlignment(); });     // a row goes: the counts must follow
+  const b1 = await brute(), f1 = await fast();
+  const same = (a, b) => [1, 30, 60].every(p => a[p].rows === b[p].rows && a[p].mon === b[p].mon && a[p].res === b[p].res);
+  const pass = f0.calls === 0 && f1.calls === 0 && same(b0, f0.o) && same(b1, f1.o) && b0[30].mon === 3 && b1[30].mon === 1 && /3 monomers in 2 rows/.test(info);
+  return { pass, detail: JSON.stringify({ b0: b0[30], f0calls: f0.calls, f0: f0.o[30], b1: b1[30], f1calls: f1.calls, f1: f1.o[30], info }) };
+});
+check('Position-in-consensus gradient: fix3 a consensus over 5000 nt is refused (form and setPositionGradient); 5000 nt is accepted', async (page) => {
+  // v358: no limit; a long consensus allocated consensus x window traceback bytes (GLM ids 2, 5, 15)
+  const { fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  let s = 3; const rnd = n => { let o = ''; for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) % 2147483648; o += 'ACGT'[Math.floor(s / 2147483648 * 4)]; } return o; };
+  const big = rnd(5001), ok = rnd(5000);
+  const o = {};
+  await page.evaluate(() => _posGradOpenSetup());
+  await page.fill('#posGradPaste', '>big\n' + big);
+  await page.click('#posGradApply');
+  o.form = await page.evaluate(() => ({ cons: _posGrad.consensus.length, status: document.getElementById('posGradModalStatus').textContent, open: document.getElementById('posGradModal').style.display !== 'none' }));
+  o.api = await page.evaluate(b => { setPositionGradient({ on: true, consensus: b }); return { cons: _posGrad.consensus.length, on: _posGrad.on, status: document.getElementById('posGradStatus').textContent }; }, big);
+  await page.fill('#posGradPaste', '>ok\n' + ok);
+  await page.click('#posGradApply');
+  await page.waitForFunction(() => _posGrad.consensus.length === 5000, null, { timeout: 5000 }).catch(() => {});
+  o.ok = await page.evaluate(() => _posGrad.consensus.length);
+  const msg = /The consensus is 5001 nt; the gradient accepts at most 5000 nt/;
+  const pass = o.form.cons === 0 && msg.test(o.form.status) && o.form.open && !o.api.on && o.api.cons === 0 && msg.test(o.api.status) && o.ok === 5000;
+  return { pass, detail: JSON.stringify(o) };
+});
+check('Position-in-consensus gradient: fix4 a new job cancels the running one (worker terminated, fresh worker, stale results dropped)', async (page) => {
+  // v358: no cancel; the old job kept running behind the new one (GLM ids 17, 20, 44)
+  const { C, fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await page.evaluate(() => { window.__term = 0; const t = Worker.prototype.terminate; Worker.prototype.terminate = function () { window.__term++; return t.call(this); }; });
+  await pgSwallowWorker(page);
+  await page.evaluate(C => setPositionGradient({ on: true, consensus: C, name: 'a' }), C);
+  await page.waitForFunction(() => _posGrad.worker && _posGrad.pending.size > 0, null, { timeout: 5000 });
+  await pgRestoreWorker(page);
+  const C2 = C.slice(10, 50) + C.slice(0, 10) + C.slice(50);       // another consensus: a new job
+  const mid = await page.evaluate(C2 => { const w0 = _posGrad.worker; setPositionGradient({ on: true, consensus: C2, name: 'b' }); return { term: window.__term, same: _posGrad.worker === w0 }; }, C2);
+  await pgIdle(page);
+  const fin = await page.evaluate(() => ({ term: window.__term, status: document.getElementById('posGradStatus').textContent, hasWorker: !!_posGrad.worker }));
+  const pass = mid.term === 1 && !mid.same && fin.hasWorker && /matches? in/.test(fin.status);
+  return { pass, detail: JSON.stringify({ mid, fin }) };
+});
+check('Position-in-consensus gradient: fix5 results of rows that are gone are dropped (rows change, job finish)', async (page) => {
+  // v358: the results cache only grew (GLM ids 4, 19, 22, 43)
+  const { C, fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await page.evaluate(C => setPositionGradient({ on: true, consensus: C, name: 'm' }), C);
+  await pgIdle(page);
+  const n0 = await page.evaluate(() => _posGrad.results.size);
+  await page.evaluate(() => { state.seqs.splice(0, 1); renderAlignment(); });      // rows change
+  const n1 = await page.evaluate(() => _posGrad.results.size);
+  // job finish: a stale entry is planted, a new row is added silently, Colour runs a job for it, its end prunes
+  await page.evaluate(() => { _posGrad.results.set('ACGTSTALE', { pos: new Int16Array(9), hit: new Uint16Array(9), hits: [] }); state.seqs.push({ header: 'new', seq: 'ACGTTGCAACGTTGCAACGTTGCAACGTTGCAACGTAACC' }); setPositionGradient({ on: true }); });
+  await pgIdle(page);
+  const n2 = await page.evaluate(() => ({ size: _posGrad.results.size, stale: _posGrad.results.has('ACGTSTALE'), rows: new Set(state.seqs.map(q => _posGradUngap(q.seq))).size }));
+  const pass = n0 === 3 && n1 === 2 && !n2.stale && n2.size === n2.rows;
+  return { pass, detail: JSON.stringify({ n0, n1, n2 }) };
+});
+check('Position-in-consensus gradient: fix6 the "from row" list follows added, deleted, reordered and loaded rows; a vanished row selects none', async (page) => {
+  // v358: the list was refilled only when the form opened and kept the old index (GLM ids 32, 37)
+  const { fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await page.evaluate(() => _posGradOpenSetup());
+  await page.selectOption('#posGradRowSelect', '2');
+  const opts = () => page.evaluate(() => [...document.querySelectorAll('#posGradRowSelect option')].map(o => o.textContent.replace(/^\d+\. /, '')).join(',') + '|' + document.getElementById('posGradRowSelect').value);
+  const o = {};
+  o.start = await opts();
+  await page.evaluate(() => { state.seqs.splice(0, 1); renderAlignment(); });             // row 0 deleted: pg2 is now index 1
+  o.afterDelete = await opts();
+  await page.evaluate(() => { state.seqs.reverse(); renderAlignment(); });                // reordered
+  o.afterReorder = await opts();
+  await page.evaluate(() => { state.seqs.push({ header: 'added', seq: 'ACGTACGTACGTACGTACGT' }); renderAlignment(); });
+  o.afterAdd = await opts();
+  await page.evaluate(() => { state.seqs = state.seqs.filter(q => q.header !== 'pg2'); renderAlignment(); });   // the chosen row goes
+  o.afterGone = await opts();
+  o.status = await page.evaluate(() => document.getElementById('posGradModalStatus').textContent);
+  await page.click('#posGradApply');
+  o.applyStatus = await page.evaluate(() => ({ cons: _posGrad.consensus, st: document.getElementById('posGradModalStatus').textContent }));
+  await loadFasta(page, '>x1\nACGTACGTAC\n>x2\nACGTTTGTAC\n');
+  o.afterLoad = await opts();
+  const pass = o.start === 'pg0,pg1,pg2|2' && o.afterDelete === 'pg1,pg2|1' && o.afterReorder === 'pg2,pg1|0' && o.afterAdd === 'pg2,pg1,added|0'
+    && o.afterGone === 'pg1,added|' && /no longer in the alignment/.test(o.status) && o.applyStatus.cons === '' && /Choose a row/.test(o.applyStatus.st) && o.afterLoad === 'x1,x2|';
+  return { pass, detail: JSON.stringify(o) };
+});
+check('Position-in-consensus gradient: fix7a typed 0 clamps to Min identity 1 / Min length 5 / Min score 0, not the defaults', async (page) => {
+  // v358: "+v || default" turned a typed 0 into 70 / 40 / 0 (GLM ids 6, 7)
+  const { C, fasta } = pgFixture();
+  await loadFasta(page, fasta);
+  await page.evaluate(() => _posGradOpenSetup());
+  await page.fill('#posGradPaste', '>m\n' + C);
+  await page.fill('#posGradMinId', '0'); await page.fill('#posGradMinLen', '0'); await page.fill('#posGradMinScore', '0');
+  await page.click('#posGradApply');
+  await pgIdle(page);
+  const o = await page.evaluate(() => ({ id: _posGrad.minId, len: _posGrad.minLen, sc: _posGrad.minScore }));
+  const pass = o.id === 1 && o.len === 5 && o.sc === 0;
+  return { pass, detail: JSON.stringify(o) };
+});
+check('Position-in-consensus gradient: fix7b exact positions along a minus-strand hit; hits exactly at Min length / Min identity / Min score are kept, one below is not', async (page) => {
+  // strengthened checks (GLM ids 14): v358 only looked at the two ends of a minus-strand hit and at default thresholds
+  let s = 424242; const r = n => { let o = ''; for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) % 2147483648; o += 'ACGT'[Math.floor(s / 2147483648 * 4)]; } return o; };
+  const C = r(200), other = b => 'ACGT'.split('').find(x => x !== b);
+  // three flank residues that all differ from the neighbouring consensus bases: the hit cannot be padded by chance matches (-6 then at most +4)
+  const fl = (c, i, d) => { const x = [0, 1, 2].map(k => other(c[i + d * k])).join(''); return d < 0 ? [...x].reverse().join('') : x; };
+  const rcomp = x => x.split('').reverse().map(c => ({ A: 'T', C: 'G', G: 'C', T: 'A' })[c]).join('');
+  const seg = C.slice(50, 90);
+  const row0 = r(30) + fl(C, 49, -1) + seg + fl(C, 90, 1) + r(30);                       // exact 40 nt: score 80
+  const arr = seg.split(''); for (let k = 0, c = 0; c < 12; c++, k += 3) arr[3 + k] = other(arr[3 + k]);
+  const row1 = r(30) + fl(C, 49, -1) + arr.join('') + fl(C, 90, 1) + r(30);              // 28 of 40 identical = 70 %, score 32
+  const row2 = r(25) + rcomp(C.slice(20, 100)) + r(25);                                  // minus strand, consensus 100 down to 21
+  await loadFasta(page, [row0, row1, row2].map((q, i) => `>b${i}\n${q}\n`).join(''));
+  const run = async (minId, minLen, minScore) => { await page.evaluate(([c, a, b, d]) => setPositionGradient({ on: true, consensus: c, name: 'k', minId: a, minLen: b, minScore: d }), [C, minId, minLen, minScore]);
+    await pgIdle(page); return page.evaluate(() => state.seqs.map((_, i) => _posGradColsForRow(i).hits.length).join('')); };
+  const o = {};
+  o.base = await run(70, 40, 0);       // all three kept: 40 nt, 70 %
+  o.pos = await page.evaluate(() => { const c = _posGradColsForRow(2); const at = []; for (let k = 0; k < c.pos.length; k++) if (c.pos[k] > 0) at.push([k, c.pos[k]]); return at; });
+  o.len41 = await run(70, 41, 0);      // the two 40-nt hits go
+  o.id71 = await run(71, 40, 0);       // the 70 % hit goes
+  o.sc80 = await run(70, 40, 80);      // exact 40 nt (80) stays, 70 % (32) goes, minus 80 nt (160) stays
+  o.sc81 = await run(70, 40, 81);      // exact 40 nt goes
+  const exact = o.pos.length === 80 && o.pos.every(([k, p], j) => k === 25 + j && p === 100 - j);
+  const pass = o.base === '111' && o.len41 === '001' && o.id71 === '101' && o.sc80 === '101' && o.sc81 === '001' && exact;
+  return { pass, detail: JSON.stringify({ ...o, pos: o.pos.length + ' residues, first ' + JSON.stringify(o.pos[0]) + ' last ' + JSON.stringify(o.pos[o.pos.length - 1]), exact }) };
+});
+
 async function main() {
   const { server, baseUrl } = await start();
   const results = [];

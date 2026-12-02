@@ -1534,6 +1534,13 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
       click <strong>Colour</strong>. The checkbox <strong>Position in consensus</strong> turns the colours off
       and on again without recomputing anything.</li>
   </ol>
+  <p><strong>Limits and stopping.</strong> The consensus can be at most <strong>5000 nt</strong>: a longer one is refused with
+    "The consensus is N nt; the gradient accepts at most 5000 nt" (use a monomer or one SINE, not a whole element). A typed 0 in
+    Min identity, Min length or Min score is set to the lowest allowed value (1 %, 5 nt, 0), not to the default. Changing the
+    consensus or a threshold while rows are still being aligned <strong>cancels</strong> that run (its worker is stopped and a
+    new one started; late results of the old run are ignored). If the worker fails, the status line says "search failed: ..."
+    and pressing <strong>Colour</strong> again re-runs it. The "A row of the alignment" list follows added, deleted, reordered and
+    loaded rows; if the chosen row has left the alignment, nothing is selected and the form says so.</p>
   <p>How the positions are found: every row is searched for <em>all</em> local matches of the consensus
     (Smith-Waterman, match +2, mismatch -2, a gap of k bases costs 6 + 3k) on both strands. A match on the
     minus strand is numbered on the consensus strand, so its colours run backwards along the row. A match is

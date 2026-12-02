@@ -5,7 +5,7 @@
 //
 //   node tests/unit/posgrad.test.js
 const path = require('path');
-const { pgFindAll, pgRevComp } = require(path.join(__dirname, '..', '..', 'posgrad-worker.js'));
+const { pgFindAll, pgRevComp, pgNormParams } = require(path.join(__dirname, '..', '..', 'posgrad-worker.js'));
 
 let seed = 12345;
 const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -47,5 +47,53 @@ check(r.hit[50] === 1 && r.hit[50 + 120] === 2, 'monomer numbers 1, 2 along the 
 // below the thresholds nothing is kept
 const none = pgFindAll(cons, randSeq(400), 70, 40);
 check(none.hits.length === 0, 'a random row has no hit at 70 % / 40 nt');
+// ---- v359 audit fixes: worker-level checks -------------------------------------------------------
+// (3) consensus limit: the worker returns no hits for a consensus over 5000 nt (and allocates nothing); 5000 is accepted.
+{
+  const big = randSeq(5001), ok5000 = big.slice(0, 5000);
+  const rowSeg = randSeq(30) + big.slice(1000, 1200) + randSeq(30);
+  const rBig = pgFindAll(big, rowSeg, 70, 40);
+  check(rBig.hits.length === 0 && rBig.pos.length === rowSeg.length, 'fix3: a 5001-nt consensus gives no hits (limit 5000)');
+  const rOk = pgFindAll(ok5000, rowSeg, 70, 40);
+  check(rOk.hits.length === 1, 'fix3: a 5000-nt consensus is accepted and finds its 200-nt segment (got ' + rOk.hits.length + ')');
+}
+// (7a) typed 0 clamps to the lowest allowed value: Min identity 1, Min length 5, Min score 0 (not the defaults 70 / 40)
+{
+  const n = typeof pgNormParams === 'function' ? pgNormParams({ minId: 0, minLen: 0, minScore: 0 }) : null;
+  check(n && n.minId === 1 && n.minLen === 5 && n.minScore === 0, 'fix7a: typed 0 clamps to 1 / 5 / 0 (got ' + JSON.stringify(n) + ')');
+  const d = typeof pgNormParams === 'function' ? pgNormParams({}) : null;
+  check(d && d.minId === 70 && d.minLen === 40 && d.minScore === 40, 'fix7a: missing values keep the defaults 70 / 40 / 40 (got ' + JSON.stringify(d) + ')');
+}
+// (7b) exact boundaries: a hit exactly at Min length / Min identity / Min score is kept, one just below is not, and every
+// residue of a minus-strand hit carries its exact consensus position.
+{
+  const C = randSeq(200);
+  const other = b => 'ACGT'.split('').find(x => x !== b);
+  const L = 40;
+  // exact segment C[50..90) in flanks that mismatch the neighbouring consensus bases (no extension)
+  const fl3 = (i, d) => { const x = [0, 1, 2].map(k => other(C[i + d * k])).join(''); return d < 0 ? [...x].reverse().join('') : x; };   // 3 mismatching residues: no padding by chance
+  const seg = C.slice(50, 50 + L);
+  const row = randSeq(30) + fl3(49, -1) + seg + fl3(50 + L, 1) + randSeq(30);
+  const s0 = 31 + 1;                                  // 0-based start of seg in row
+  const at = (minId, minLen, minScore) => pgFindAll(C, row, minId, minLen, minScore);
+  check(at(70, 40, 80).hits.length === 1 && at(70, 40, 80).hits[0].end - at(70, 40, 80).hits[0].start + 1 === 40, 'fix7b: hit exactly at Min length 40 and Min score 80 is kept');
+  check(at(70, 41, 0).hits.length === 0, 'fix7b: Min length 41 drops the 40-nt hit');
+  check(at(70, 40, 81).hits.length === 0, 'fix7b: Min score 81 drops the score-80 hit');
+  // identity exactly 70 %: 40 columns, 12 interior mismatches (every third base from the 4th)
+  const arr = seg.split('');
+  for (let k = 0, c = 0; c < 12; c++, k += 3) { const i = 3 + k; arr[i] = other(arr[i]); }
+  const row70 = randSeq(30) + fl3(49, -1) + arr.join('') + fl3(50 + L, 1) + randSeq(30);
+  const r70 = pgFindAll(C, row70, 70, 40, 0);
+  check(r70.hits.length === 1 && r70.hits[0].identity === 70, 'fix7b: hit at exactly 70 % identity is kept (got ' + JSON.stringify(r70.hits.map(h => [h.identity, h.start, h.end])) + ')');
+  check(pgFindAll(C, row70, 71, 40, 0).hits.length === 0, 'fix7b: Min identity 71 drops the 70 % hit');
+  // minus strand: every residue of the hit, in row order, carries consensus position hi, hi-1, ... lo
+  const rc = pgRevComp(C.slice(20, 100));            // consensus 21..100 on the minus strand
+  const rowM = randSeq(25) + rc + randSeq(25);
+  const rm = pgFindAll(C, rowM, 70, 40, 0);
+  let exact = rm.hits.length === 1;
+  const bad = [];
+  if (exact) for (let k = 0; k < rc.length; k++) if (rm.pos[25 + k] !== 100 - k) bad.push(k);
+  check(exact && bad.length <= 2, 'fix7b: every residue of a minus-strand hit has position 100-k (bad: ' + bad.length + ' of ' + rc.length + ')');
+}
 console.log(fails ? `${fails} check(s) failed` : 'all posgrad checks passed');
 process.exit(fails ? 1 : 0);

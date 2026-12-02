@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v358';
+const BUILD_TAG = 'v359';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -481,8 +481,23 @@ const _posGrad = {
     pending: new Set(),      // ungapped row letters sent to the worker and not back yet
     cols: new WeakMap(),     // sequence object -> { seq, pos, hit, hits } (column-indexed)
     worker: null, jobId: 0, timer: 0, redrawRaf: 0, total: 0, done: 0, palette: null, version: 0,
-    focus: 0, pinned: 0      // consensus position shown dark in the alignment (key window: pointed at / kept by a click)
+    focus: 0, pinned: 0,     // consensus position shown dark in the alignment (key window: pointed at / kept by a click)
+    failed: false,           // the worker died: no new job until Colour is pressed again
+    counts: null,            // per-position { rows, mon, res } arrays for the key window; null = recompute (results or rows changed)
+    rowObjs: [], rowSeqs: [], // the rows (objects and their gapped strings) seen at the last change check
+    selObj: null, rowNone: false, // the row chosen in the "from row" list; rowNone = it has left the alignment
+    markOn: 0, markPin: 0    // the key letters carrying the pgk-on / pgk-pin classes
 };
+// Consensus limit (owner 2026-12-02): at most 5000 nt. A longer one is a whole element, not a monomer, and its traceback
+// (consensus x window bytes) would be huge. Positions are Int16Array in the worker (max 32767), so 5000 is safe.
+const POSGRAD_MAX_LEN = 5000;
+// A threshold typed in the form: a typed 0 clamps to the lowest allowed value; only an empty or non-numeric value
+// falls back to the default
+function _posGradNum(v, def, lo, hi) {
+    if (v === undefined || v === null || v === '') return def;
+    const x = Math.round(+v);
+    return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : def;
+}
 const POSGRAD_FOCUS_BG = '#1a1a1a';
 
 // 32 colours: OKLCH L 0.84, C 0.11, hue 25 -> 305 degrees (red-orange, yellow, green, cyan, blue,
@@ -539,10 +554,11 @@ function _posGradColsForRow(row) {
     }
     const out = { seq: q.seq, version: _posGrad.version, pos, hit, hits: r.hits };
     _posGrad.cols.set(q, out);
+    _posGrad.counts = null;   // a row was rebuilt (its letters changed): the key counts are recomputed on the next hover
     return out;
 }
 function _posGradQueue(key) {
-    if (_posGrad.pending.has(key)) return;
+    if (_posGrad.failed || _posGrad.pending.has(key)) return;
     _posGrad.pending.add(key);
     _posGrad._queue = _posGrad._queue || [];
     _posGrad._queue.push(key);
@@ -557,17 +573,56 @@ function _posGradFlush() {
         try { _posGrad.worker = new Worker(`posgrad-worker.js?v=${BUILD_TAG.replace(/^v/, '')}`); }
         catch (e) { _posGradStatus('Could not start the gradient worker: ' + e.message); return; }
         _posGrad.worker.onmessage = ({ data }) => _posGradOnMessage(data);
-        _posGrad.worker.onerror = e => _posGradStatus('Gradient worker error: ' + (e.message || e));
+        const w = _posGrad.worker;
+        w.onerror = e => { if (w === _posGrad.worker) _posGradWorkerFailed((e && e.message) || 'the worker stopped'); };
     }
     _posGrad.total += keys.length;
     _posGrad.worker.postMessage({ type: 'run', jobId: _posGrad.jobId, consensus: _posGrad.consensus,
         minId: _posGrad.minId, minLen: _posGrad.minLen, minScore: _posGrad.minScore, seqs: keys.map(k => ({ key: k, seq: k })) });
     _posGradStatus(`aligning ${_posGrad.done}/${_posGrad.total} rows...`);
 }
+// The worker died: stop it, forget the job (rows stay re-runnable) and say so. A redraw must not start the same job again,
+// so nothing is queued until Colour is pressed (setPositionGradient clears 'failed').
+function _posGradKillWorker() {
+    const w = _posGrad.worker;
+    _posGrad.worker = null;
+    if (w) { w.onmessage = null; w.onerror = null; try { w.terminate(); } catch (e) { /* already gone */ } }
+}
+function _posGradWorkerFailed(reason) {
+    _posGradKillWorker();
+    if (_posGrad.timer) { clearTimeout(_posGrad.timer); _posGrad.timer = 0; }
+    _posGrad.pending.clear(); _posGrad._queue = [];
+    _posGrad.total = 0; _posGrad.done = 0;
+    _posGrad.failed = true;
+    _posGradStatus('search failed: ' + reason);
+    _posGradRepeatResults();
+}
+// Drop results of rows that are no longer in the alignment (the cache only grew). Column arrays live in a WeakMap keyed by
+// the row object, so they go with their rows.
+function _posGradPrune() {
+    if (!_posGrad.results.size) return;
+    const live = new Set();
+    for (const q of state.seqs) live.add(_posGradUngap(q.seq));
+    let dropped = 0;
+    for (const k of [..._posGrad.results.keys()]) if (!live.has(k)) { _posGrad.results.delete(k); dropped++; }
+    if (dropped) _posGrad.counts = null;
+}
+// Called from renderAlignment: rows added, deleted, reordered or replaced (a load) refresh the "from row" list and prune the cache;
+// an edit inside a row only invalidates the key counts
+function _posGradRowsChanged() {
+    const S = state.seqs || [], O = _posGrad.rowObjs, Q = _posGrad.rowSeqs;
+    let objs = S.length !== O.length, seqs = false;
+    if (!objs) for (let i = 0; i < S.length; i++) { if (S[i] !== O[i]) { objs = true; break; } if (S[i].seq !== Q[i]) seqs = true; }
+    if (!objs && !seqs) return;
+    _posGrad.rowObjs = S.slice(); _posGrad.rowSeqs = S.map(q => q.seq);
+    _posGrad.counts = null;
+    if (objs) { _posGradRefillRows(); _posGradPrune(); }
+}
 function _posGradOnMessage(d) {
     if (d.jobId !== _posGrad.jobId) return;    // a result for an older consensus or threshold
     if (d.type === 'result') {
         _posGrad.results.set(d.key, { pos: d.pos, hit: d.hit, hits: d.hits });
+        _posGrad.counts = null;
         _posGrad.pending.delete(d.key);
         _posGrad.done++;
         _posGradScheduleRedraw();
@@ -575,6 +630,7 @@ function _posGradOnMessage(d) {
         _posGradStatus(`aligning ${_posGrad.done}/${_posGrad.total} rows...`);
     } else if (d.type === 'done') {
         if (!_posGrad.pending.size) {
+            _posGradPrune();
             _posGradStatus(_posGradSummary());
             _posGradRepeatResults();
             _posGradKeyInfo();
@@ -618,9 +674,13 @@ function _posGradLegend() {
 function setPositionGradient(opts) {
     if (opts && opts.consensus !== undefined) {
         const cons = String(opts.consensus).replace(/[^A-Za-z]/g, '').toUpperCase();
-        const minId = opts.minId !== undefined ? Math.min(100, Math.max(1, +opts.minId || 70)) : _posGrad.minId;
-        const minLen = opts.minLen !== undefined ? Math.max(5, Math.round(+opts.minLen || 40)) : _posGrad.minLen;
-        const minScore = opts.minScore !== undefined ? Math.max(0, Math.round(+opts.minScore || 0)) : _posGrad.minScore;
+        if (cons.length > POSGRAD_MAX_LEN) {
+            _posGradStatus(`The consensus is ${cons.length} nt; the gradient accepts at most ${POSGRAD_MAX_LEN} nt`);
+            return false;
+        }
+        const minId = opts.minId !== undefined ? _posGradNum(opts.minId, 70, 1, 100) : _posGrad.minId;
+        const minLen = opts.minLen !== undefined ? _posGradNum(opts.minLen, 40, 5, 1e9) : _posGrad.minLen;
+        const minScore = opts.minScore !== undefined ? _posGradNum(opts.minScore, 40, 0, 1e9) : _posGrad.minScore;
         const changed = cons !== _posGrad.consensus || minId !== _posGrad.minId || minLen !== _posGrad.minLen || minScore !== _posGrad.minScore;
         _posGrad.consensus = cons;
         _posGrad.consName = opts.name || '';
@@ -628,14 +688,16 @@ function setPositionGradient(opts) {
         _posGrad.minLen = minLen;
         _posGrad.minScore = minScore;
         if (changed) {
+            _posGradKillWorker();   // cancel: a running job of the old consensus or thresholds ends with its worker; a fresh one starts on demand
             _posGrad.jobId++;
             _posGrad.version++;
-            _posGrad.results.clear(); _posGrad.pending.clear(); _posGrad._queue = [];
+            _posGrad.results.clear(); _posGrad.pending.clear(); _posGrad._queue = []; _posGrad.counts = null;
             _posGrad.total = 0; _posGrad.done = 0;
             _posGrad.focus = 0; _posGrad.pinned = 0;   // a position of the old consensus means nothing now
         }
     }
     _posGrad.on = !!(opts ? (opts.on ?? true) : false) && !!_posGrad.consensus;
+    if (_posGrad.on) _posGrad.failed = false;   // pressing Colour again re-runs after a worker failure
     _posGrad.version++;
     const cb = document.getElementById('posGradToggle');
     if (cb) cb.checked = _posGrad.on;
@@ -650,6 +712,7 @@ function setPositionGradient(opts) {
     }
     _posGradRepeatResults();
     syncResidueOverlays();
+    return true;
 }
 function _posGradTooltip(cols, pos) {
     const p = cols.pos[pos], k = cols.hit[pos];
@@ -660,17 +723,18 @@ function _posGradTooltip(cols, pos) {
 }
 function _posGradOpenSetup() {
     _posGradPlaceForm('dialog');
-    _posGradFillRows();
     _posGradStatus(_posGrad.consensus ? (_posGrad.on ? _posGradSummary() : 'off') : '');
+    _posGradFillRows();
     showExclusiveModal('posGradModal');
 }
 function _posGradApplyFromModal() {
     const src = document.querySelector('input[name="posGradSource"]:checked')?.value || 'row';
     let cons = '', name = '';
     if (src === 'row') {
-        const i = +(document.getElementById('posGradRowSelect')?.value || 0);
-        const q = state.seqs[i];
-        if (q) { cons = _posGradUngap(q.seq); name = q.header; }
+        const v = document.getElementById('posGradRowSelect')?.value;
+        if (v === '' || v === undefined) { _posGradStatus('Choose a row in the list first (the row chosen before is no longer in the alignment).'); return; }
+        const q = state.seqs[+v];
+        if (q) { cons = _posGradUngap(q.seq); name = q.header; _posGrad.selObj = q; _posGrad.rowNone = false; }
     } else {
         const txt = document.getElementById('posGradPaste')?.value || '';
         const lines = txt.split(/\r?\n/);
@@ -682,9 +746,9 @@ function _posGradApplyFromModal() {
     }
     cons = cons.replace(/[^A-Za-z]/g, '');
     if (cons.length < 10) { _posGradStatus('The consensus needs at least 10 residues.'); return; }
-    setPositionGradient({ on: true, consensus: cons, name,
+    if (!setPositionGradient({ on: true, consensus: cons, name,
         minId: document.getElementById('posGradMinId')?.value, minLen: document.getElementById('posGradMinLen')?.value,
-        minScore: document.getElementById('posGradMinScore')?.value });
+        minScore: document.getElementById('posGradMinScore')?.value })) return;   // refused (over 5000 nt): the form stays open with the message
     const m = document.getElementById('posGradModal');
     if (m) m.style.display = 'none';
     _posGradRepeatResults();
@@ -701,10 +765,19 @@ function _posGradPlaceForm(where) {
     const close = document.getElementById('posGradClose');
     if (close) close.style.display = where === 'repeats' ? 'none' : '';   // the Repeat Finder has its own ×
 }
-function _posGradFillRows() {
+// The "from row" list: rebuilt whenever the form opens and whenever the rows change (renderAlignment -> _posGradRowsChanged).
+// The chosen row is followed by its object (or, if the rows were replaced by a load of the same names, by its unique header);
+// if it is gone, nothing is selected and the form says so.
+function _posGradRefillRows() {
     const sel = document.getElementById('posGradRowSelect');
     if (!sel) return;
-    const keep = sel.value;
+    let want = -1;
+    const prev = _posGrad.selObj;
+    if (prev) {
+        want = state.seqs.indexOf(prev);
+        if (want < 0) { const h = []; state.seqs.forEach((q, i) => { if (q.header === prev.header) h.push(i); }); if (h.length === 1) want = h[0]; }
+        if (want < 0) { _posGrad.selObj = null; _posGrad.rowNone = true; }
+    }
     sel.innerHTML = '';
     state.seqs.forEach((q, i) => {
         const o = document.createElement('option');
@@ -712,7 +785,14 @@ function _posGradFillRows() {
         o.textContent = `${i + 1}. ${q.header}`.slice(0, 90);
         sel.appendChild(o);
     });
-    if (keep && +keep < state.seqs.length) sel.value = keep;
+    if (want >= 0) { sel.value = String(want); _posGrad.selObj = state.seqs[want]; }
+    else if (_posGrad.rowNone) {
+        sel.selectedIndex = -1;
+        _posGradStatus('The row chosen as the consensus is no longer in the alignment; choose another.');
+    }
+}
+function _posGradFillRows() {
+    _posGradRefillRows();
     const id = document.getElementById('posGradMinId'), len = document.getElementById('posGradMinLen');
     if (id) id.value = _posGrad.minId;
     if (len) len.value = _posGrad.minLen;
@@ -782,19 +862,32 @@ function _posGradKeyRender() {
         html += '</span></span>';
     }
     box.innerHTML = html;
+    _posGrad.markOn = _posGrad.focus; _posGrad.markPin = _posGrad.pinned;
     _posGradKeyInfo();
 }
 // rows and monomers that have a residue at consensus position p (from the column arrays every row already has)
-function _posGradCountAt(p) {
-    let rows = 0, mon = 0, res = 0;
-    state.seqs.forEach((_, i) => {
-        const cols = _posGradColsForRow(i);
-        if (!cols) return;
-        const seen = new Set();
-        for (let k = 0; k < cols.pos.length; k++) if (cols.pos[k] === p) { res++; seen.add(cols.hit[k]); }
-        if (seen.size) { rows++; mon += seen.size; }
+// Computed once per (consensus, results, rows) into arrays indexed by consensus position; every hover then reads one cell.
+function _posGradCounts() {
+    if (_posGrad.counts) return _posGrad.counts;
+    const N = _posGrad.consensus.length;
+    const rows = new Int32Array(N + 1), mon = new Int32Array(N + 1), res = new Int32Array(N + 1);
+    const lastRow = new Int32Array(N + 1), lastHit = new Int32Array(N + 1);
+    state.seqs.forEach((q, i) => {
+        const r = _posGrad.results.get(_posGradUngap(q.seq));
+        if (!r) return;
+        for (let k = 0; k < r.pos.length; k++) {
+            const p = r.pos[k];
+            if (p < 1 || p > N) continue;
+            res[p]++;
+            if (lastRow[p] !== i + 1) { rows[p]++; mon[p]++; } else if (lastHit[p] !== r.hit[k]) mon[p]++;
+            lastRow[p] = i + 1; lastHit[p] = r.hit[k];
+        }
     });
-    return { rows, mon, res };
+    return (_posGrad.counts = { rows, mon, res });
+}
+function _posGradCountAt(p) {
+    const c = _posGradCounts();
+    return p >= 1 && p < c.rows.length ? { rows: c.rows[p], mon: c.mon[p], res: c.res[p] } : { rows: 0, mon: 0, res: 0 };
 }
 function _posGradKeyInfo() {
     const info = document.getElementById('posGradKeyInfo');
@@ -810,11 +903,16 @@ function _posGradSetFocus(p) {
     if (_posGrad.focus === p) { _posGradKeyInfo(); return; }
     _posGrad.focus = p;
     const box = document.getElementById('posGradKeySeq');
-    if (box) box.querySelectorAll('.pgk-l').forEach(s => {
-        const q = +s.dataset.p;
-        s.classList.toggle('pgk-on', q === p);
-        s.classList.toggle('pgk-pin', q === _posGrad.pinned);
-    });
+    if (box) {   // touch only the letters whose marks change (the old and the new ones), not all of up to 5000
+        for (const q of new Set([_posGrad.markOn, _posGrad.markPin, p, _posGrad.pinned])) {
+            if (!(q > 0)) continue;
+            const s = box.querySelector(`.pgk-l[data-p="${q}"]`);
+            if (!s) continue;
+            s.classList.toggle('pgk-on', q === p);
+            s.classList.toggle('pgk-pin', q === _posGrad.pinned);
+        }
+        _posGrad.markOn = p; _posGrad.markPin = _posGrad.pinned;
+    }
     _posGradKeyInfo();
     _posGradScheduleRedraw();
 }
@@ -829,7 +927,7 @@ function _posGradInit() {
     document.getElementById('posGradApply')?.addEventListener('click', _posGradApplyFromModal);
     document.getElementById('posGradClose')?.addEventListener('click', () => { const m = document.getElementById('posGradModal'); if (m) m.style.display = 'none'; });
     document.getElementById('posGradPaste')?.addEventListener('input', () => { const r = document.querySelector('input[name="posGradSource"][value="paste"]'); if (r) r.checked = true; });
-    document.getElementById('posGradRowSelect')?.addEventListener('change', () => { const r = document.querySelector('input[name="posGradSource"][value="row"]'); if (r) r.checked = true; });
+    document.getElementById('posGradRowSelect')?.addEventListener('change', () => { const sl = document.getElementById('posGradRowSelect'); _posGrad.selObj = state.seqs[+sl.value] || null; _posGrad.rowNone = !_posGrad.selObj; const r = document.querySelector('input[name="posGradSource"][value="row"]'); if (r) r.checked = true; });
     document.getElementById('posGradSearchBtn')?.addEventListener('click', _posGradOpenSetup);
     document.getElementById('posGradKeyBtn')?.addEventListener('click', () => {
         if (!_posGrad.on) { _posGradStatus('Press Colour first: the key shows the consensus in use.'); return; }
@@ -13872,6 +13970,7 @@ function renderAlignment(options = {}) {
     if (state.seqs && state.seqs.length) _sessionAutosave.soon();   // every edit and view change redraws: the session is kept a moment later
     if (typeof _cancelPendingSpanRepaint === 'function') _cancelPendingSpanRepaint();
     _remapRowKeyedSelections();
+    _posGradRowsChanged();   // the gradient's "from row" list, cache and key counts follow the rows
     // Catch-all sync: covers every path that flips a mode radio programmatically
     // (BAM load, snapshot/session restore, the auto-switch heuristic below,
     // etc.) without going through onModeChange, so the top-bar quick switcher

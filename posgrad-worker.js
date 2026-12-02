@@ -38,6 +38,18 @@ const PG_MATCH = 2, PG_MISMATCH = -2, PG_GAP_OPEN = 6, PG_GAP_EXT = 3;   // gap 
 const PG_MIN_SCORE = 16;          // a candidate must score at least this before the length/identity test
 const PG_MAX_CELLS = 4000000;     // one DP window: consensus length x window length (traceback bytes)
 const PG_MAX_ROUNDS = 25;
+// Consensus limit (audit fixes v359, owner 2026-12-02): at most 5000 nt. Positions are stored as Int16Array
+// (range -32768..32767); a position is at most 5000 and an insertion is stored as -(position), so 5000 < 32767 is safe.
+// Longer consensuses (a whole element, not a monomer) are refused by the page and, here, give no hits instead of
+// allocating consensus x window traceback bytes.
+const PG_MAX_CONS = 5000;
+
+// Thresholds from a message or a form: a typed 0 clamps to the lowest allowed value (Min identity 1, Min length 5,
+// Min score 0); only a missing or non-numeric value falls back to the default (70, 40, 40).
+function pgNormParams(d) {
+    const num = (v, def, lo, hi) => { if (v === undefined || v === null || v === '') return def; const x = Math.round(+v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : def; };
+    return { minId: num(d && d.minId, 70, 1, 100), minLen: num(d && d.minLen, 40, 5, 1e9), minScore: num(d && d.minScore, 40, 0, 1e9) };
+}
 
 const PG_MASK = new Uint8Array(128);
 (function () {
@@ -171,7 +183,7 @@ function pgFindAll(consensus, seqStr, minId, minLen, minScore = 0) {
     const n = seqStr.length, m = consensus.length;
     const pos = new Int16Array(n), hitOf = new Uint16Array(n);
     const hits = [];
-    if (!n || !m) return { pos, hit: hitOf, hits };
+    if (!n || !m || m > PG_MAX_CONS) return { pos, hit: hitOf, hits };
     const s = pgEncode(seqStr);
     const strands = [{ q: pgEncode(consensus), strand: '+' }, { q: pgEncode(pgRevComp(consensus)), strand: '-' }];
     const taken = new Uint8Array(n);
@@ -232,13 +244,10 @@ function pgFindAll(consensus, seqStr, minId, minLen, minScore = 0) {
 }
 
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typeof module === 'undefined') {
-    let current = 0;
     self.onmessage = ({ data }) => {
         if (!data || data.type !== 'run') return;
-        current = data.jobId;
         const { jobId, consensus, seqs } = data;
-        const minId = +data.minId || 70, minLen = Math.max(1, +data.minLen || 40);
-        const minScore = data.minScore !== undefined ? Math.max(0, +data.minScore || 0) : 40;
+        const { minId, minLen, minScore } = pgNormParams(data);
         let done = 0, t0 = Date.now();
         for (const it of seqs) {
             const r = pgFindAll(consensus, it.seq, minId, minLen, minScore);
@@ -249,4 +258,4 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typ
         self.postMessage({ type: 'done', jobId, total: seqs.length });
     };
 }
-if (typeof module !== 'undefined') module.exports = { pgFindAll, pgRevComp, pgEncode, PG_MATCH, PG_MISMATCH, PG_GAP_OPEN, PG_GAP_EXT };
+if (typeof module !== 'undefined') module.exports = { pgFindAll, pgNormParams, PG_MAX_CONS, pgRevComp, pgEncode, PG_MATCH, PG_MISMATCH, PG_GAP_OPEN, PG_GAP_EXT };
