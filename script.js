@@ -616,7 +616,14 @@ function _posGradRowsChanged() {
     if (!objs && !seqs) return;
     _posGrad.rowObjs = S.slice(); _posGrad.rowSeqs = S.map(q => q.seq);
     _posGrad.counts = null;
-    if (objs) { _posGradRefillRows(); _posGradPrune(); }
+    // the list holds one <option> per row: fill it only while the form is on screen (opening the form fills it), so a big
+    // alignment costs no nodes for a closed form (check "Large input: a file above 2 MB ... no DOM nodes")
+    if (objs) {
+        const form = document.getElementById('posGradForm');
+        if (form && form.getClientRects().length) _posGradRefillRows();
+        else { const sel = document.getElementById('posGradRowSelect'); if (sel) sel.innerHTML = ''; }
+        _posGradPrune();
+    }
 }
 function _posGradOnMessage(d) {
     if (d.jobId !== _posGrad.jobId) return;    // a result for an older consensus or threshold
