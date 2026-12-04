@@ -2,7 +2,7 @@
 /**
  * Extensive tests of linked-columns.js (ViewAlign "Linked columns", experimental).
  * Written by the orchestrator (Claude): the helpers and checkInvariants() - the independent oracle.
- * Written by GLM: the bodies of the case functions (each starts with a to-do comment).
+ * Written by GLM (glm-5.3): the case bodies; reviewed and corrected by Claude (majority finder, column expectations).
  *
  * Rules for every case:
  *  - Never edit linked-columns.js. Never change checkInvariants, ok, finding, rnd, makeRandom, plant, normalise.
@@ -10,7 +10,7 @@
  *    and asserts its own expectations with ok(name, cond, detail).
  *  - If an expectation fails and you think the MODULE is wrong (not your test), keep the assertion and
  *    call finding('what is wrong, with the input that shows it') instead of changing the expectation.
- *  - The file always exits 0; FAIL and FINDING lines are read by a person.
+ *  - Exits 1 if any check fails (part of tests/run-all.js); FINDING lines are read by a person.
  * Run: node tests/linked-columns/edge_cases.test.js
  */
 const LC = require('../../linked-columns.js');
@@ -64,8 +64,8 @@ function checkInvariants(tag, seqs, r, opts) {
       if ((cnt[m[1]] || 0) !== maxN) bad.push(`${p.id}: col ${c} '${m[1]}' is not the most common base ${JSON.stringify(cnt)}`);
       if (!((cnt[m[2]] || 0) <= maxN) || m[1] === m[2]) bad.push(`${p.id}: col ${c} '${m[2]}' is not a minority base (ties allowed) ${JSON.stringify(cnt)}`);
       let carriers = 0, inside = 0; for (let i = 0; i < N; i++) if (M[i][c] === m[2]) { carriers++; if (inP.has(i)) inside++; }
-      // pairs merge into a pattern at Jaccard >= merge, so >= merge * ownShare of the letter's carriers are pattern rows
-      if (inside < P.merge * P.ownShare * carriers - 1e-9) bad.push(`${p.id}: col ${c} ${m[2]}: only ${inside}/${carriers} carriers in the pattern`);
+      // the rule itself: >= ownShare of the letter's carriers are the pattern's (final) rows
+      if (inside < P.ownShare * carriers - 1e-9) bad.push(`${p.id}: col ${c} ${m[2]}: only ${inside}/${carriers} carriers in the pattern`);
     });
     if (p.strong !== (p.columns.length >= P.strongCols)) bad.push(`${p.id}: strong=${p.strong} with ${p.columns.length} columns`);
     if (p.strong) strong++;
@@ -534,4 +534,4 @@ for (const c of CASES) {
   try { c(); } catch (e) { failed++; console.log('  FAIL ' + c.name + ' threw: ' + (e && e.stack || e).toString().split('\n').slice(0, 3).join(' | ')); }
 }
 console.log(`SUMMARY passed=${passed} failed=${failed} findings=${findings.length}`);
-process.exit(0);
+process.exit(failed ? 1 : 0);

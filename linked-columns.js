@@ -121,8 +121,8 @@
       var rows = members(p.a.set, p.b.set, N), key = rows.join(',');
       if (!exact.has(key)) exact.set(key, { rows: rows, cols: new Map(), pairs: 0 });
       var e = exact.get(key); e.pairs++;
-      if (p.both >= P.ownShare * p.a.n) e.cols.set(p.a.col, p.a.majority + '>' + p.a.letter);
-      if (p.both >= P.ownShare * p.b.n) e.cols.set(p.b.col, p.b.majority + '>' + p.b.letter);
+      // candidate marking columns (the item at each); whether one marks the pattern is decided on the final rows below
+      e.cols.set(p.a.col, p.a); e.cols.set(p.b.col, p.b);
     });
     var sets = Array.from(exact.values()).sort(function (x, y) { return y.rows.length - x.rows.length; });   // stable: ties keep ratio order
     var jac = function (a, bset) { var i = 0; a.forEach(function (x) { if (bset.has(x)) i++; }); return i / (a.length + bset.size - i); };
@@ -132,6 +132,16 @@
       for (var q = 0; q < pats.length; q++) if (jac(e.rows, pats[q].rowSet) >= P.merge) { hit = pats[q]; break; }
       if (hit) { e.cols.forEach(function (v, k) { if (!hit.cols.has(k)) hit.cols.set(k, v); }); hit.pairs += e.pairs; hit.merged++; }
       else pats.push({ rows: e.rows, rowSet: new Set(e.rows), cols: new Map(e.cols), pairs: e.pairs, merged: 1 });
+    });
+    // a column marks a pattern when >= ownShare of the rows carrying its letter are the pattern's rows (its final rows,
+    // after merging; GLM logic review 2026-12-04: deciding it per pair let merged patterns keep columns below the share)
+    pats.forEach(function (p) {
+      var keep = new Map();
+      p.cols.forEach(function (it, c) {
+        var inside = 0; members(it.set, it.set, N).forEach(function (r) { if (p.rowSet.has(r)) inside++; });
+        if (inside >= P.ownShare * it.n) keep.set(c, it.majority + '>' + it.letter);
+      });
+      p.cols = keep;
     });
     pats.forEach(function (p, i) { p.id = 'P' + (i + 1); p.strong = p.cols.size >= P.strongCols; });
     // tree: parent = smallest larger pattern holding >= nestShare of the rows; computed among all and among strong only

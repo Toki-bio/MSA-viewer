@@ -25,7 +25,7 @@
     const box = document.getElementById('linkedColumnsTree');
     if (!box) return;
     box.textContent = '';
-    if (!last) return;
+    if (!last || stale()) return;
     const weak = !!document.getElementById('linkedColumnsWeak')?.checked;
     const pats = last.result.patterns.filter(p => weak || p.strong);
     const parentOf = p => weak ? p.parent : p.strongParent;
@@ -51,14 +51,24 @@
     box.appendChild(ul);
   }
 
+  // The result belongs to the exact alignment it ran on (row names AND letters; a deleted or inserted column shifts
+  // every column index). If anything changed, drop the tree and say so (GLM logic review 2026-12-04).
+  function stale() {
+    if (!last || typeof state === 'undefined') return false;
+    const same = state.seqs.length === last.ids.length && state.seqs.every((s, i) => s.header === last.ids[i] && s.seq === last.seqs[i]);
+    if (same) return false;
+    last = null;
+    const box = document.getElementById('linkedColumnsTree'); if (box) box.textContent = '';
+    status('The alignment changed since Find linked columns ran. Run it again.');
+    if (typeof showMessage === 'function') showMessage('The alignment changed since Find linked columns ran. Run it again.', 4000);
+    return true;
+  }
+
   function select(id) {
     if (!last || typeof state === 'undefined') return;
     const p = last.result.patterns.find(q => q.id === id);
     if (!p) return;
-    if (state.seqs.length !== last.ids.length || p.rows.some(i => !state.seqs[i] || state.seqs[i].header !== last.ids[i])) {
-      showMessage('The alignment changed since Find linked columns ran. Run it again.', 4000);
-      return;
-    }
+    if (stale()) return;
     state.selectedRows = new Set(p.rows);
     state.selectedColumns = new Set(p.columns);
     _refreshRowColNucDom();
@@ -78,7 +88,7 @@
       const t0 = performance.now();
       const ids = state.seqs.map(s => s.header);
       const result = LinkedColumns.compute(state.seqs.map(s => s.seq), { ownShare: ownShare() });
-      last = { result, ids };
+      last = { result, ids, seqs: state.seqs.map(s => s.seq) };
       const weakN = result.patterns.length - result.strongCount;
       status(`${result.called} linked pairs (beat 5 shuffled copies), ${result.strongCount} patterns marked by 3 or more columns` +
         (weakN ? `, ${weakN} weaker` : '') + ` (${Math.round(performance.now() - t0)} ms).` +

@@ -12605,7 +12605,20 @@ check('Linked columns: tree of strong patterns, weak ones on request, a click se
     };
     const share85 = await shareN(85), share90 = await shareN(90);
     if (share85 !== 9 || share90 !== 7) bad.push(`${mode}: column share 85 % gave ${share85} strong, back to 90 % gave ${share90} (expected 9, 7)`);
-    out[mode] = { strongN, allN, sel, share85, share90 };
+    // The alignment changes after the run (a letter edited, as a column delete or edit would): a click must not select
+    // stale indices; the tree is dropped and the status says so (GLM logic review 2026-12-04)
+    const stale = await page.evaluate(() => {
+      const keep = state.seqs[0].seq;
+      state.selectedRows = new Set(); state.selectedColumns = new Set();
+      state.seqs[0].seq = (keep[0] === 'A' ? 'C' : 'A') + keep.slice(1);
+      const b = document.querySelector('#linkedColumnsTree .lc-node'); if (b) b.click();
+      const res = { nodes: document.querySelectorAll('#linkedColumnsTree .lc-node').length, rows: state.selectedRows.size,
+        status: /alignment changed/.test(document.getElementById('linkedColumnsStatus').textContent) };
+      state.seqs[0].seq = keep;
+      return res;
+    });
+    if (stale.nodes !== 0 || stale.rows !== 0 || !stale.status) bad.push(`${mode}: after an alignment change a click gave ${JSON.stringify(stale)}`);
+    out[mode] = { strongN, allN, sel, share85, share90, stale };
     if (strongN !== 7) bad.push(`${mode}: ${strongN} strong patterns, expected 7`);
     if (allN !== 29) bad.push(`${mode}: ${allN} patterns with weak ones, expected 29`);
     if (!sel || sel.rows.join(',') !== '01,13,14,29' || sel.cols < 3 || !sel.on) bad.push(`${mode}: click on the 4-row pattern gave ${JSON.stringify(sel)}`);
