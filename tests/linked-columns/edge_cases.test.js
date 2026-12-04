@@ -124,7 +124,7 @@ function case03_caseAndU() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   const seqs = plantMinority(raw, prows, cols);
@@ -150,7 +150,7 @@ function case04_missingData() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   const seqs = plantMinority(raw, prows, cols);
@@ -190,7 +190,7 @@ function case05_raggedRows() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   const seqs = plantMinority(raw, prows, cols);
@@ -206,6 +206,9 @@ function case05_raggedRows() {
   const rR = run('ragged', ragged), rP = run('padded', padded);
   if (rR && rP) ok('case05: ragged rows give the same result as padding with -', JSON.stringify(rR) === JSON.stringify(rP));
 }
+// share of the rows carrying row g's letter at column c that are in `rows` (orchestrator fix 2026-12-04)
+function groupShare(seqs, rows, c) { const b = seqs[rows[0]][c]; let all = 0, inG = 0; seqs.forEach((s, i) => { if (s[c] === b) { all++; if (rows.includes(i)) inG++; } }); return inG / all; }
+
 function case06_plantedGroup() {
   const raw = makeRandom(40, 300, 0.02, 11);
   const prows = [3, 8, 15, 22, 30, 31, 35, 39], pcols = [20, 60, 100, 150, 200, 260];
@@ -213,7 +216,7 @@ function case06_plantedGroup() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   const seqs = plantMinority(raw, prows, pcols);
@@ -226,9 +229,11 @@ function case06_plantedGroup() {
     'hits=' + hits.length + ' strongCount=' + r.strongCount +
     ' patterns=' + JSON.stringify(r.patterns.map(p => ({ rows: p.rows, cols: p.columns, strong: p.strong }))));
   if (hits.length === 1) {
-    const missing = pcols.filter(c => !hits[0].columns.includes(c));
-    ok('case06: its columns include all 6 planted columns', missing.length === 0,
-      'missing=' + missing + ' columns=' + JSON.stringify(hits[0].columns));
+    // a planted column marks the group exactly when >= 90 % of its letter's carriers are group rows (noise may add carriers)
+    const want = pcols.filter(c => groupShare(seqs, prows, c) >= 0.9), notWant = pcols.filter(c => !want.includes(c));
+    const missing = want.filter(c => !hits[0].columns.includes(c)), extra = notWant.filter(c => hits[0].columns.includes(c));
+    ok('case06: planted columns with >= 90 % of carriers in the group mark it, the others do not', !missing.length && !extra.length,
+      'want=' + want + ' missing=' + missing + ' extra=' + extra + ' columns=' + JSON.stringify(hits[0].columns));
   }
 }
 function case07_nestedGroups() {
@@ -239,7 +244,7 @@ function case07_nestedGroups() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   let seqs = plantMinority(raw, grows, gcols);
@@ -256,8 +261,9 @@ function case07_nestedGroups() {
     ok('case07: 6-row parent is the 16-row pattern', small[0].parent === big[0].id, 'parent=' + small[0].parent);
     ok('case07: 6-row strongParent is the 16-row pattern', small[0].strongParent === big[0].id, 'strongParent=' + small[0].strongParent);
     const sc = small[0].columns;
-    ok('case07: 6-row columns are its own 5 planted columns', sc.length === 5 && scols.every(c => sc.includes(c)),
-      'columns=' + JSON.stringify(sc));
+    const want = scols.filter(c => groupShare(seqs, srows, c) >= 0.9);
+    ok('case07: 6-row columns are its planted columns with >= 90 % of carriers in the group', want.every(c => sc.includes(c)) && scols.filter(c => !want.includes(c)).every(c => !sc.includes(c)),
+      'want=' + want + ' columns=' + JSON.stringify(sc));
     ok('case07: 6-row columns exclude the 16-row planted columns', gcols.every(c => !sc.includes(c)),
       'columns=' + JSON.stringify(sc));
   }
@@ -270,7 +276,7 @@ function case08_twoSeparateGroups() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   let seqs = plantMinority(raw, g1, c1);
@@ -312,7 +318,7 @@ function case10_rowPermutation() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   let seqs = plantMinority(raw, grows, gcols);
@@ -343,7 +349,7 @@ function case11_columnPermutation() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   let seqs = plantMinority(raw, grows, gcols);
@@ -375,7 +381,7 @@ function case12_ownShare() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   let seqs = plantMinority(raw, grows, gcols);
@@ -384,7 +390,7 @@ function case12_ownShare() {
   const c0 = gcols[0];
   const cnt = {}; for (let i = 0; i < raw.length; i++) { const ch = raw[i][c0]; cnt[ch] = (cnt[ch] || 0) + 1; }
   let maj = 'A', bn = -1;
-  for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+  for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
   const extra = makeRandom(3, 400, 0.02, 19).map(s => s.slice(0, c0) + 'ACGT'.split('').find(x => x !== maj) + s.slice(c0 + 1));
   const input = seqs.concat(extra);
   const shares = [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.5];
@@ -415,7 +421,7 @@ function case13_otherOptions() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   const seqs = plantMinority(raw, prows, pcols);
@@ -446,7 +452,7 @@ function case14_determinism() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   let seqs = plantMinority(raw, grows, gcols);
@@ -469,7 +475,7 @@ function case15_gapRichColumns() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   const seqs = plantMinority(raw, prows, pcols);
@@ -504,7 +510,7 @@ function case16_size() {
     const cnt = {};
     for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
     let maj = 'A', bn = -1;
-    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b] || 0; maj = b; }
     return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
   }, seqs);
   const seqs = plantMinority(raw, prows, pcols);
