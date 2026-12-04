@@ -12597,7 +12597,15 @@ check('Linked columns: tree of strong patterns, weak ones on request, a click se
       b.click();
       return { rows: [...state.selectedRows].map(i => state.seqs[i].header.replace('saq_n30_', '')).sort(), cols: state.selectedColumns.size, on: b.classList.contains('lc-on') };
     });
-    out[mode] = { strongN, allN, sel };
+    // Column share 85 %: the search reruns, 9 strong patterns; back to 90 %: 7
+    const shareN = async (v) => {
+      await page.evaluate((v) => { const i = document.getElementById('linkedColumnsOwnShare'); i.value = String(v); i.dispatchEvent(new Event('change')); }, v);
+      await page.waitForFunction((v) => new RegExp('\\b' + (v === 85 ? 9 : 7) + ' patterns marked').test(document.getElementById('linkedColumnsStatus').textContent), v, { timeout: 30000 }).catch(() => {});
+      return page.evaluate(() => document.querySelectorAll('#linkedColumnsTree .lc-node').length);
+    };
+    const share85 = await shareN(85), share90 = await shareN(90);
+    if (share85 !== 9 || share90 !== 7) bad.push(`${mode}: column share 85 % gave ${share85} strong, back to 90 % gave ${share90} (expected 9, 7)`);
+    out[mode] = { strongN, allN, sel, share85, share90 };
     if (strongN !== 7) bad.push(`${mode}: ${strongN} strong patterns, expected 7`);
     if (allN !== 29) bad.push(`${mode}: ${allN} patterns with weak ones, expected 29`);
     if (!sel || sel.rows.join(',') !== '01,13,14,29' || sel.cols < 3 || !sel.on) bad.push(`${mode}: click on the 4-row pattern gave ${JSON.stringify(sel)}`);

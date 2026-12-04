@@ -566,6 +566,9 @@
                                     <label class="cluster-split-label" title="Also show patterns marked by only 1 or 2 columns (faded). They are less certain: some are seen only where two wider columns overlap.">
                                         <input type="checkbox" id="linkedColumnsWeak" style="margin: 0;"> Show weak patterns
                                     </label>
+                                    <label class="cluster-split-label" title="A column marks a pattern when at least this share of the rows carrying its letter belong to the pattern. Lower: more columns count, more patterns become strong (marked by 3 or more columns). Changing it reruns the search.">
+                                        Column share <input type="number" id="linkedColumnsOwnShare" min="50" max="100" step="1" value="90" style="width: 44px; font-size: 11px;"> %
+                                    </label>
                                 </div>
                                 <div id="linkedColumnsStatus" class="cluster-progress" style="font-size: 10px; color: #555; margin-top: 4px;"></div>
                                 <div id="linkedColumnsTree" class="linked-columns-tree"></div>
@@ -1606,7 +1609,7 @@ B: -</pre>
     <script src="block-mask.js?v=2"></script>
     <script src="block-bicluster.js?v=19"></script>
     <script src="linked-columns.js?v=1"></script>
-    <script src="linked-columns-ui.js?v=1"></script>
+    <script src="linked-columns-ui.js?v=2"></script>
     <script>
     // All functionality moved to script.js
     </script>

@@ -56,6 +56,16 @@ const name = i => saq[i].id.replace('saq_n30_', '');
   ok('saq N=30: column 23 (C, all 12 rows of the B core) marks the 12-row core, not the 10-row groups',
     p2 && p2.columns.includes(22) && strong.filter(p => p.rows.length === 10).every(p => !p.columns.includes(22)));
 }
+// Column share is adjustable (owner 2026-12-04): it changes which columns mark a pattern, never the called pairs.
+// N=30 rows: share 0.9 -> 7 strong, 0.85 -> 9, 0.5 -> 15; strong patterns never get fewer as the share drops.
+{
+  const at = s => LC.compute(saq.map(x => x.seq), { ownShare: s });
+  const a85 = at(0.85), a50 = at(0.5);
+  ok('saq N=30, column share 85 %: 9 strong patterns, still 281 pairs', a85.strongCount === 9 && a85.called === 281, a85.strongCount + '/' + a85.called);
+  ok('saq N=30, column share 50 %: 15 strong patterns', a50.strongCount === 15, a50.strongCount);
+  const seq = [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.5].map(s => at(s).strongCount);
+  ok('saq N=30: strong patterns never fewer as the column share drops', seq.every((v, i) => !i || v >= seq[i - 1]), seq.join(','));
+}
 // a shuffled copy is noise
 {
   const sh = LC._shuffled(LC._matrix(saq.map(x => x.seq)), 101).M.map(r => r.join(''));

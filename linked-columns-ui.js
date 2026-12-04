@@ -9,6 +9,16 @@
   'use strict';
   let last = null;   // { result, ids } of the last run
 
+  // Column share (%): a column marks a pattern when >= this share of its letter's carriers are the pattern's rows
+  function ownShare() {
+    const inp = document.getElementById('linkedColumnsOwnShare');
+    let v = inp ? parseFloat(inp.value) : 90;
+    if (!isFinite(v)) v = 90;
+    v = Math.min(100, Math.max(50, v));
+    if (inp && String(v) !== inp.value) inp.value = String(v);
+    return v / 100;
+  }
+
   function status(t) { const s = document.getElementById('linkedColumnsStatus'); if (s) s.textContent = t; }
 
   function draw() {
@@ -67,7 +77,7 @@
     setTimeout(() => {
       const t0 = performance.now();
       const ids = state.seqs.map(s => s.header);
-      const result = LinkedColumns.compute(state.seqs.map(s => s.seq));
+      const result = LinkedColumns.compute(state.seqs.map(s => s.seq), { ownShare: ownShare() });
       last = { result, ids };
       const weakN = result.patterns.length - result.strongCount;
       status(`${result.called} linked pairs (beat 5 shuffled copies), ${result.strongCount} patterns marked by 3 or more columns` +
@@ -83,6 +93,7 @@
     document.getElementById('linkedColumnsButton')?.addEventListener('click', run);
     document.getElementById('linkedColumnsClearButton')?.addEventListener('click', clear);
     document.getElementById('linkedColumnsWeak')?.addEventListener('change', draw);
+    document.getElementById('linkedColumnsOwnShare')?.addEventListener('change', () => { if (last) run(); else ownShare(); });
     document.getElementById('linkedColumnsTree')?.addEventListener('click', e => {
       const b = e.target.closest('.lc-node'); if (b) select(b.dataset.pattern);
     });
