@@ -2,7 +2,7 @@
 /**
  * Extensive tests of linked-columns.js (ViewAlign "Linked columns", experimental).
  * Written by the orchestrator (Claude): the helpers and checkInvariants() - the independent oracle.
- * Written by GLM: the bodies of the case functions marked TODO-GLM.
+ * Written by GLM: the bodies of the case functions (each starts with a to-do comment).
  *
  * Rules for every case:
  *  - Never edit linked-columns.js. Never change checkInvariants, ok, finding, rnd, makeRandom, plant, normalise.
@@ -85,7 +85,7 @@ function checkInvariants(tag, seqs, r, opts) {
   return !bad.length;
 }
 
-// ---------------- cases (TODO-GLM: write each body; keep the names) ----------------
+// ---------------- cases (GLM writes each body; keep the names) ----------------
 // Each case: build input -> r = LC.compute(seqs, opts) inside try/catch (a throw is a FAIL with the message)
 // -> checkInvariants(name, seqs, r, opts) -> the case's own ok(...) assertions.
 

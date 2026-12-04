@@ -1,5 +1,5 @@
 # Task lc-edge: write the test cases for the linked-columns module (plain Node.js, no packages)
-Edit only tests/linked-columns/edge_cases.test.js. Fill the body of every function marked TODO-GLM, following the
+Edit only tests/linked-columns/edge_cases.test.js. Fill the body of every function that starts with a TODO-GLM comment, following the
 comment in it exactly, and delete the TODO-GLM marker of each body you fill. Read linked-columns.js to see what
 compute returns; never edit it. Never change the helpers or the block from "THE ORACLE" to the dashed line.
 Phases: phase 1 = case01 .. case08; phase 2 = case09 .. case16. Do one phase per run.
