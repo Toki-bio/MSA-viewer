@@ -13,7 +13,7 @@
     <meta property="og:image" content="https://toki-bio.github.io/MSA-viewer/img/interface-layout.png">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://toki-bio.github.io/MSA-viewer/">
-    <link rel="stylesheet" href="styles.css?v=215">
+    <link rel="stylesheet" href="styles.css?v=216">
     <!-- MAFFT WASM alignment (runs locally in browser) -->
     <script src="disttbfast.js"></script>
     <script src="mafft-wasm.js"></script>
@@ -557,7 +557,7 @@
                             </div>
 
                             <div class="cluster-block">
-                                <div class="cluster-block-title" title="Which unusual letters at different columns are carried by the same rows. A pair of columns counts when more rows carry both letters than in any of 5 copies of the alignment with each column shuffled among the rows. Rows that carry linked letters together form a pattern; patterns are shown as a tree (a pattern under the larger one that holds its rows). Only patterns marked by at least 3 columns are shown unless Show weak is ticked.">Linked columns</div>
+                                <div class="cluster-block-title" title="Which unusual letters at different columns are carried by the same rows. A pair of columns counts when more rows carry both letters than in any of 5 copies of the alignment with each column shuffled among the rows. Rows that carry linked letters together form a pattern; patterns are shown as a tree (a pattern under the larger one that holds its rows). Only patterns marked by at least 3 columns are shown unless Show weak is ticked. Experimental: not yet tested on real use; results may change.">Linked columns <span class="lc-experimental">experimental, untested</span></div>
                                 <div class="cluster-actions">
                                     <button id="linkedColumnsButton" style="flex: 1; background: #5b4b8a; color: white; border: none; border-radius: 2px; cursor: pointer;" title="Find letters at different columns that the same rows carry together, and show them as a tree of row patterns. Click a pattern to select its rows and the columns that mark it.">Find linked columns</button>
                                     <button id="linkedColumnsClearButton" title="Remove the linked-columns tree. The selection it made stays until you change it.">Clear</button>

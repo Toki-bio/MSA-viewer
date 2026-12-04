@@ -175,6 +175,9 @@ Activates on nucleotide alignments of any length ≥ 3 (gapped CDS alignments ar
 
 **Why novel:** Purpose-built for TE subfamily annotation. The only comparable tool is command-line SubFam. No other web or desktop viewer offers this workflow. The combination of gap filtering, monomorphic-column skipping, fuzzy merging, outlier pruning, and progressive relaxation is a complete subfamily detection pipeline, not just a clustering library.
 
+### Linked columns (experimental, untested; 2026-12-04)
+Clustering > Linked columns. Finds unusual letters at two columns that the same rows carry together (pairs beat 5 column-shuffled copies of the alignment), merges them into row patterns and shows the patterns as a tree; a pattern is strong when at least 3 columns mark it (Column share %, default 90: a column marks a pattern when that share of the rows carrying its letter are the pattern's rows). Weak patterns behind "Show weak patterns". A click selects the pattern's rows and columns. Unlike Find SNP groups, a row can be in nested groups (branch > subfamily group > subfamily). Idea from MASE; tested on eastern mole (*Scalopus aquaticus*) SubFam rows (`tests/linked-columns/`). Marked experimental in the menu until tried on real work.
+
 ### Cluster presets + colour by cluster
 Save/restore parameter configurations as named presets. After clustering, assign persistent colours to sequences by cluster membership. Hover a cluster row to highlight all members in the alignment. Diagnostic mutation tables show perfect vs. imperfect features per cluster.
 
