@@ -13,7 +13,7 @@
     <meta property="og:image" content="https://toki-bio.github.io/MSA-viewer/img/interface-layout.png">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://toki-bio.github.io/MSA-viewer/">
-    <link rel="stylesheet" href="styles.css?v=216">
+    <link rel="stylesheet" href="styles.css?v=217">
     <!-- MAFFT WASM alignment (runs locally in browser) -->
     <script src="disttbfast.js"></script>
     <script src="mafft-wasm.js"></script>
@@ -562,7 +562,7 @@
                                     <button id="linkedColumnsButton" style="flex: 1; background: #5b4b8a; color: white; border: none; border-radius: 2px; cursor: pointer;" title="Find letters at different columns that the same rows carry together, and show them as a tree of row patterns. Click a pattern to select its rows and the columns that mark it.">Find linked columns</button>
                                     <button id="linkedColumnsClearButton" title="Remove the linked-columns tree. The selection it made stays until you change it.">Clear</button>
                                 </div>
-                                <div class="cluster-actions">
+                                <div class="cluster-actions" id="linkedColumnsOptions" hidden>
                                     <label class="cluster-split-label" title="Also show patterns marked by only 1 or 2 columns (faded). They are less certain: some are seen only where two wider columns overlap.">
                                         <input type="checkbox" id="linkedColumnsWeak" style="margin: 0;"> Show weak patterns
                                     </label>
@@ -1609,7 +1609,7 @@ B: -</pre>
     <script src="block-mask.js?v=2"></script>
     <script src="block-bicluster.js?v=19"></script>
     <script src="linked-columns.js?v=3"></script>
-    <script src="linked-columns-ui.js?v=3"></script>
+    <script src="linked-columns-ui.js?v=4"></script>
     <script>
     // All functionality moved to script.js
     </script>

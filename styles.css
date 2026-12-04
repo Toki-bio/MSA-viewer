@@ -5075,3 +5075,5 @@ button.demo-pill[data-demo]:hover { background: #f5f3ff; border-color: #a78bfa; 
 .linked-columns-tree .lc-node.lc-weak { opacity: 0.55; }
 .linked-columns-tree .lc-node.lc-on { background: #5b4b8a; color: #fff; border-color: #5b4b8a; opacity: 1; }
 .cluster-block-title .lc-experimental { font-size: 9px; font-weight: normal; color: #8a5a00; background: #fff3d6; border: 1px solid #e8c77a; border-radius: 3px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; }
+#linkedColumnsStatus:empty { display: none; }
+#linkedColumnsOptions[hidden] { display: none; }

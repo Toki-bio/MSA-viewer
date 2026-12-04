@@ -25,7 +25,9 @@
     const box = document.getElementById('linkedColumnsTree');
     if (!box) return;
     box.textContent = '';
-    if (!last || stale()) return;
+    const opts = document.getElementById('linkedColumnsOptions');   // the options act on a result: shown once there is one
+    if (opts) opts.hidden = !last;
+    if (!last || stale()) { if (opts) opts.hidden = !last; return; }
     const weak = !!document.getElementById('linkedColumnsWeak')?.checked;
     const pats = last.result.patterns.filter(p => weak || p.strong);
     const parentOf = p => weak ? p.parent : p.strongParent;
