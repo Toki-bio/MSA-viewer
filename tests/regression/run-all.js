@@ -12572,6 +12572,39 @@ check('Residue selection: the right-click menu copies the selected bases as plai
   return { pass: !bad.length, detail: bad.length ? bad.join('; ') + ' | ' + JSON.stringify(out) : JSON.stringify(out) };
 }, { timeoutMs: 90000 });
 
+// Linked columns (new 2026-12-04, branch linked-columns): Clustering > Linked columns > Find linked columns draws a
+// tree of row patterns (letters at different columns carried by the same rows, beating 5 column shuffles); only patterns
+// marked by >= 3 columns unless Show weak is ticked (owner's choice: tree + >= 3 columns). Clicking a pattern selects its
+// rows and marking columns. Fixture: 29 SubFam rows of eastern mole SINEs (tests/fixtures/linked-columns/); known answer
+// from tests/linked-columns/linked_columns.test.js: 7 strong patterns, 29 in all, the s2 pattern = rows 01 13 29 14.
+check('Linked columns: tree of strong patterns, weak ones on request, a click selects rows and columns (full, block, canvas)', async (page) => {
+  const fs = require('fs');
+  const fa = fs.readFileSync(require('path').join(__dirname, '..', 'fixtures', 'linked-columns', 'saq_subfam_n30.aln.fa'), 'utf8');
+  const bad = [], out = {};
+  await loadFasta(page, fa);
+  for (const mode of ['full', 'block', 'canvas']) {
+    await setMode(page, mode);
+    await page.evaluate(() => { document.getElementById('linkedColumnsWeak').checked = false; document.getElementById('linkedColumnsButton').click(); });
+    await page.waitForFunction(() => document.querySelectorAll('#linkedColumnsTree .lc-node').length > 0, null, { timeout: 30000 });
+    const strongN = await page.evaluate(() => document.querySelectorAll('#linkedColumnsTree .lc-node').length);
+    await page.evaluate(() => { const w = document.getElementById('linkedColumnsWeak'); w.checked = true; w.dispatchEvent(new Event('change')); });
+    const allN = await page.evaluate(() => document.querySelectorAll('#linkedColumnsTree .lc-node').length);
+    await page.evaluate(() => { const w = document.getElementById('linkedColumnsWeak'); w.checked = false; w.dispatchEvent(new Event('change')); });
+    // the 4-row pattern: click it
+    const sel = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('#linkedColumnsTree .lc-node')].find(x => /: 4 rows,/.test(x.textContent));
+      if (!b) return null;
+      b.click();
+      return { rows: [...state.selectedRows].map(i => state.seqs[i].header.replace('saq_n30_', '')).sort(), cols: state.selectedColumns.size, on: b.classList.contains('lc-on') };
+    });
+    out[mode] = { strongN, allN, sel };
+    if (strongN !== 7) bad.push(`${mode}: ${strongN} strong patterns, expected 7`);
+    if (allN !== 29) bad.push(`${mode}: ${allN} patterns with weak ones, expected 29`);
+    if (!sel || sel.rows.join(',') !== '01,13,14,29' || sel.cols < 3 || !sel.on) bad.push(`${mode}: click on the 4-row pattern gave ${JSON.stringify(sel)}`);
+  }
+  return { pass: !bad.length, detail: bad.length ? bad.join('; ') + ' | ' + JSON.stringify(out) : JSON.stringify(out) };
+}, { timeoutMs: 120000 });
+
 // Owner 2026-10-28: "when using clustering there should be an option to do it only on selected columns or rectangle".
 // Clustering > "Selected columns only": Find SNP groups (and k-mer grouping) read only the columns of the column
 // selection (or of the selected residue block), first to last; all rows are grouped. The range is kept with the result

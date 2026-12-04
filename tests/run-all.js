@@ -100,6 +100,7 @@ const SUITES = [
   { name: 'clustering: multiple data sets', args: ['tests/clustering/multi_dataset.test.js'] },
   { name: 'clustering: N and ambiguity codes are missing data; perfect features need 55 % of the group', args: ['tests/clustering/missing_letters.test.js'] },
   { name: 'bicluster oracle', args: ['tests/bicluster/oracle.js'] },
+  { name: 'linked columns: pairs, shuffle cutoff, pattern tree', args: ['tests/linked-columns/linked_columns.test.js'] },
   { name: 'optional server security', args: ['tests/server/security.test.js'] },
   { name: 'optional server hardening', args: ['tests/server/hardening.test.js'] },
   { name: 'sequence search: Plus/Minus hits in query coordinates', args: ['tests/search/minus-strand.test.js'] },

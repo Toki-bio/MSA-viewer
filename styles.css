@@ -5063,3 +5063,14 @@ button.demo-pill[data-demo]:hover { background: #f5f3ff; border-color: #a78bfa; 
 .pgk-l:hover { outline: 2px solid #111; outline-offset: -1px; }
 .pgk-l.pgk-on { background: #1a1a1a !important; color: #fff; font-weight: 700; }
 .pgk-l.pgk-pin { outline: 2px solid #d32f2f; outline-offset: -1px; }
+
+/* Linked columns (linked-columns-ui.js): tree of row patterns in the Clustering panel */
+.linked-columns-tree { max-height: 280px; overflow: auto; margin-top: 4px; font-size: 11px; }
+.linked-columns-tree:empty { display: none; }
+.linked-columns-tree ul { list-style: none; margin: 0; padding-left: 12px; border-left: 1px solid #d5dde1; }
+.linked-columns-tree > ul { padding-left: 0; border-left: 0; }
+.linked-columns-tree li { margin: 2px 0; }
+.linked-columns-tree .lc-node { font: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid #c9c2dd; border-radius: 3px; background: #fff; color: #2b2340; cursor: pointer; text-align: left; }
+.linked-columns-tree .lc-node:hover { background: #efeaf8; }
+.linked-columns-tree .lc-node.lc-weak { opacity: 0.55; }
+.linked-columns-tree .lc-node.lc-on { background: #5b4b8a; color: #fff; border-color: #5b4b8a; opacity: 1; }
