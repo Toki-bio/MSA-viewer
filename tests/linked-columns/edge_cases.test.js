@@ -291,38 +291,233 @@ function case08_twoSeparateGroups() {
   }
 }
 function case09_pureNoise() {
-  // TODO-GLM: for seeds 1..20: makeRandom(30, 300, 0.05, seed) with nothing planted. Count results with
-  // strongCount > 0 and total called. Expect strongCount === 0 for at least 18 of 20 seeds; print the counts.
+  let strongSeeds = 0, totalCalled = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const seqs = makeRandom(30, 300, 0.05, seed);
+    let r = null;
+    try { r = LC.compute(seqs); } catch (e) { ok('case09 seed ' + seed + ': no throw', false, String((e && e.message) || e)); continue; }
+    checkInvariants('case09 seed ' + seed, seqs, r);
+    totalCalled += r.called;
+    if (r.strongCount > 0) strongSeeds++;
+    console.log('  case09 seed ' + seed + ': called=' + r.called + ' strongCount=' + r.strongCount);
+  }
+  console.log('  case09: seeds with strongCount>0 = ' + strongSeeds + ' of 20, total called = ' + totalCalled);
+  ok('case09: strongCount === 0 for at least 18 of 20 seeds', strongSeeds <= 2, strongSeeds + ' seeds had strongCount>0');
 }
 function case10_rowPermutation() {
-  // TODO-GLM: planted input from case07; permute the rows with a seeded permutation; map each pattern's rows back
-  // through the permutation. Expect: the set of (sorted rows + sorted columns) of the STRONG patterns is the same.
-  // If it differs, that is a FINDING (row order should not matter), not a test to loosen.
+  const raw = makeRandom(48, 400, 0.02, 13);
+  const grows = Array.from({ length: 16 }, (_, i) => i), srows = [0, 1, 2, 3, 4, 5];
+  const gcols = [20, 100, 180, 260, 340], scols = [60, 140, 220, 300, 380];
+  const plantMinority = (seqs, rows, cs) => cs.reduce((s, c) => {
+    const cnt = {};
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
+    let maj = 'A', bn = -1;
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
+  }, seqs);
+  let seqs = plantMinority(raw, grows, gcols);
+  seqs = plantMinority(seqs, srows, scols);
+  const r0 = rnd(101), perm = Array.from({ length: seqs.length }, (_, i) => i);
+  for (let i = perm.length - 1; i > 0; i--) { const j = Math.floor(r0() * (i + 1)); const t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+  const permuted = perm.map(i => seqs[i]);   // new row i is old row perm[i]
+  let rA = null, rB = null;
+  try { rA = LC.compute(seqs); } catch (e) { ok('case10: no throw (original)', false, String((e && e.message) || e)); }
+  try { rB = LC.compute(permuted); } catch (e) { ok('case10: no throw (permuted)', false, String((e && e.message) || e)); }
+  if (rA) checkInvariants('case10 original', seqs, rA);
+  if (rB) checkInvariants('case10 permuted', permuted, rB);
+  if (!rA || !rB) return;
+  const key = (rows, cols) => JSON.stringify({ rows: rows.slice().sort((a, b) => a - b), columns: cols.slice().sort((a, b) => a - b) });
+  const setA = new Set(rA.patterns.filter(p => p.strong).map(p => key(p.rows, p.columns)));
+  const setB = new Set(rB.patterns.filter(p => p.strong).map(p => key(p.rows.map(i => perm[i]), p.columns)));
+  const same = setA.size === setB.size && Array.from(setA).every(k => setB.has(k));
+  ok('case10: strong patterns (rows + columns) unchanged by row permutation', same,
+    'original=' + JSON.stringify(Array.from(setA)) + ' permuted=' + JSON.stringify(Array.from(setB)));
+  if (!same) finding('row order changes the strong patterns (case07 input 48x400 seed 13, row perm seed 101): original=' +
+    JSON.stringify(Array.from(setA)) + ' mapped-back=' + JSON.stringify(Array.from(setB)));
 }
 function case11_columnPermutation() {
-  // TODO-GLM: planted input from case07; permute the columns (seeded); map columns back. Expect the same
-  // strong patterns (rows identical; columns identical after mapping). Note: the shuffle control is seeded per
-  // column, so called counts may differ slightly - report how much, assert only on the strong patterns.
+  const raw = makeRandom(48, 400, 0.02, 13);
+  const grows = Array.from({ length: 16 }, (_, i) => i), srows = [0, 1, 2, 3, 4, 5];
+  const gcols = [20, 100, 180, 260, 340], scols = [60, 140, 220, 300, 380];
+  const plantMinority = (seqs, rows, cs) => cs.reduce((s, c) => {
+    const cnt = {};
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
+    let maj = 'A', bn = -1;
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
+  }, seqs);
+  let seqs = plantMinority(raw, grows, gcols);
+  seqs = plantMinority(seqs, srows, scols);
+  const r0 = rnd(103), cperm = Array.from({ length: seqs[0].length }, (_, i) => i);
+  for (let i = cperm.length - 1; i > 0; i--) { const j = Math.floor(r0() * (i + 1)); const t = cperm[i]; cperm[i] = cperm[j]; cperm[j] = t; }
+  const permuted = seqs.map(s => cperm.map(c => s[c]).join(''));   // new column c is old column cperm[c]
+  let rA = null, rB = null;
+  try { rA = LC.compute(seqs); } catch (e) { ok('case11: no throw (original)', false, String((e && e.message) || e)); }
+  try { rB = LC.compute(permuted); } catch (e) { ok('case11: no throw (permuted)', false, String((e && e.message) || e)); }
+  if (rA) checkInvariants('case11 original', seqs, rA);
+  if (rB) checkInvariants('case11 permuted', permuted, rB);
+  if (!rA || !rB) return;
+  console.log('  case11: called original=' + rA.called + ' permuted=' + rB.called + ' (diff ' + Math.abs(rA.called - rB.called) + ')');
+  const key = (rows, cols) => JSON.stringify({ rows: rows.slice().sort((a, b) => a - b), columns: cols.slice().sort((a, b) => a - b) });
+  const setA = new Set(rA.patterns.filter(p => p.strong).map(p => key(p.rows, p.columns)));
+  const setB = new Set(rB.patterns.filter(p => p.strong).map(p => key(p.rows, p.columns.map(c => cperm[c]))));
+  const same = setA.size === setB.size && Array.from(setA).every(k => setB.has(k));
+  ok('case11: strong patterns unchanged by column permutation', same,
+    'original=' + JSON.stringify(Array.from(setA)) + ' permuted=' + JSON.stringify(Array.from(setB)));
+  if (!same) finding('column order changes the strong patterns (case07 input 48x400 seed 13, column perm seed 103): original=' +
+    JSON.stringify(Array.from(setA)) + ' mapped-back=' + JSON.stringify(Array.from(setB)));
 }
 function case12_ownShare() {
-  // TODO-GLM: planted input from case07 plus 3 extra rows outside the groups carrying ONE of the 16-row columns.
-  // For ownShare in [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.5]: called must not change; strongCount must never
-  // decrease as ownShare decreases; invariants hold for each. ownShare values outside 0..1 (e.g. 1.5, -1): no throw.
+  const raw = makeRandom(48, 400, 0.02, 13);
+  const grows = Array.from({ length: 16 }, (_, i) => i), srows = [0, 1, 2, 3, 4, 5];
+  const gcols = [20, 100, 180, 260, 340], scols = [60, 140, 220, 300, 380];
+  const plantMinority = (seqs, rows, cs) => cs.reduce((s, c) => {
+    const cnt = {};
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
+    let maj = 'A', bn = -1;
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
+  }, seqs);
+  let seqs = plantMinority(raw, grows, gcols);
+  seqs = plantMinority(seqs, srows, scols);
+  // 3 extra rows outside the groups carrying the minority base of ONE 16-row column (gcols[0])
+  const c0 = gcols[0];
+  const cnt = {}; for (let i = 0; i < raw.length; i++) { const ch = raw[i][c0]; cnt[ch] = (cnt[ch] || 0) + 1; }
+  let maj = 'A', bn = -1;
+  for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+  const extra = makeRandom(3, 400, 0.02, 19).map(s => s.slice(0, c0) + 'ACGT'.split('').find(x => x !== maj) + s.slice(c0 + 1));
+  const input = seqs.concat(extra);
+  const shares = [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.5];
+  let called0 = null, prev = -1, mono = true;
+  const strongCounts = [];
+  for (const os of shares) {
+    let r = null;
+    try { r = LC.compute(input, { ownShare: os }); } catch (e) { ok('case12 ownShare=' + os + ': no throw', false, String((e && e.message) || e)); continue; }
+    checkInvariants('case12 ownShare=' + os, input, r, { ownShare: os });
+    if (called0 === null) called0 = r.called;
+    ok('case12 ownShare=' + os + ': called unchanged', r.called === called0, 'called=' + r.called + ' first=' + called0);
+    if (r.strongCount < prev) mono = false;
+    prev = r.strongCount;
+    strongCounts.push(os + ':' + r.strongCount);
+    console.log('  case12 ownShare=' + os + ': called=' + r.called + ' strongCount=' + r.strongCount);
+  }
+  ok('case12: strongCount never decreases as ownShare decreases', mono, 'strongCounts=' + strongCounts.join(' '));
+  for (const bad of [1.5, -1]) {
+    let threw = false, msg = '';
+    try { LC.compute(input, { ownShare: bad }); } catch (e) { threw = true; msg = String((e && e.message) || e); }
+    ok('case12 ownShare=' + bad + ': no throw', !threw, msg);
+  }
 }
 function case13_otherOptions() {
-  // TODO-GLM: on case06 input: shuffles 1, 5, 10 and seed 1, 2, 3 -> no throw, invariants hold, the planted
-  // group is still found as a strong pattern each time. strongCols 1 and 5 -> strong flag follows the column count.
+  const raw = makeRandom(40, 300, 0.02, 11);
+  const prows = [3, 8, 15, 22, 30, 31, 35, 39], pcols = [20, 60, 100, 150, 200, 260];
+  const plantMinority = (seqs, rows, cs) => cs.reduce((s, c) => {
+    const cnt = {};
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
+    let maj = 'A', bn = -1;
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
+  }, seqs);
+  const seqs = plantMinority(raw, prows, pcols);
+  for (const sh of [1, 5, 10]) for (const sd of [1, 2, 3]) {
+    const opts = { shuffles: sh, seed: sd };
+    let r = null;
+    try { r = LC.compute(seqs, opts); } catch (e) { ok('case13 shuffles=' + sh + ' seed=' + sd + ': no throw', false, String((e && e.message) || e)); continue; }
+    checkInvariants('case13 shuffles=' + sh + ' seed=' + sd, seqs, r, opts);
+    const hit = r.patterns.filter(p => p.strong && p.rows.join(',') === prows.join(','));
+    ok('case13 shuffles=' + sh + ' seed=' + sd + ': planted group found as a strong pattern', hit.length === 1,
+      'hits=' + hit.length + ' strongCount=' + r.strongCount);
+  }
+  for (const sc of [1, 5]) {
+    const opts = { strongCols: sc };
+    let r = null;
+    try { r = LC.compute(seqs, opts); } catch (e) { ok('case13 strongCols=' + sc + ': no throw', false, String((e && e.message) || e)); continue; }
+    checkInvariants('case13 strongCols=' + sc, seqs, r, opts);
+    const bad = r.patterns.filter(p => p.strong !== (p.columns.length >= sc));
+    ok('case13 strongCols=' + sc + ': strong flag follows the column count', bad.length === 0,
+      'bad=' + JSON.stringify(bad.map(p => ({ id: p.id, strong: p.strong, columns: p.columns.length }))));
+  }
 }
 function case14_determinism() {
-  // TODO-GLM: case07 input computed 3 times -> identical JSON. compute must not modify its input array or strings.
+  const raw = makeRandom(48, 400, 0.02, 13);
+  const grows = Array.from({ length: 16 }, (_, i) => i), srows = [0, 1, 2, 3, 4, 5];
+  const gcols = [20, 100, 180, 260, 340], scols = [60, 140, 220, 300, 380];
+  const plantMinority = (seqs, rows, cs) => cs.reduce((s, c) => {
+    const cnt = {};
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
+    let maj = 'A', bn = -1;
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
+  }, seqs);
+  let seqs = plantMinority(raw, grows, gcols);
+  seqs = plantMinority(seqs, srows, scols);
+  const before = JSON.stringify(seqs);
+  const jsons = [];
+  for (let t = 0; t < 3; t++) {
+    let r = null;
+    try { r = LC.compute(seqs); } catch (e) { ok('case14: no throw (run ' + (t + 1) + ')', false, String((e && e.message) || e)); return; }
+    checkInvariants('case14 run ' + (t + 1), seqs, r);
+    jsons.push(JSON.stringify(r));
+  }
+  ok('case14: three runs give identical JSON', jsons.length === 3 && jsons[0] === jsons[1] && jsons[1] === jsons[2]);
+  ok('case14: compute does not modify its input', JSON.stringify(seqs) === before);
 }
 function case15_gapRichColumns() {
-  // TODO-GLM: case06 input where 60 % of rows have '-' at 50 columns (incl. two of the planted ones).
-  // Expect: no column with < 50 % bases (core 0.5) appears in any pattern's columns.
+  const raw = makeRandom(40, 300, 0.02, 11);
+  const prows = [3, 8, 15, 22, 30, 31, 35, 39], pcols = [20, 60, 100, 150, 200, 260];
+  const plantMinority = (seqs, rows, cs) => cs.reduce((s, c) => {
+    const cnt = {};
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
+    let maj = 'A', bn = -1;
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
+  }, seqs);
+  const seqs = plantMinority(raw, prows, pcols);
+  // 24 of 40 rows (60 %) get '-' at 50 columns, two of which are planted columns
+  const rr = rnd(29);
+  const rows = Array.from({ length: 40 }, (_, i) => i);
+  for (let i = rows.length - 1; i > 0; i--) { const j = Math.floor(rr() * (i + 1)); const t = rows[i]; rows[i] = rows[j]; rows[j] = t; }
+  const gapRows = rows.slice(0, 24);
+  const others = Array.from({ length: 300 }, (_, i) => i).filter(c => !pcols.includes(c));
+  for (let i = others.length - 1; i > 0; i--) { const j = Math.floor(rr() * (i + 1)); const t = others[i]; others[i] = others[j]; others[j] = t; }
+  const gapCols = pcols.slice(0, 2).concat(others.slice(0, 48));
+  const gapped = seqs.map((s, i) => gapRows.includes(i)
+    ? gapCols.reduce((t, c) => t.slice(0, c) + '-' + t.slice(c + 1), s) : s);
+  let r = null;
+  try { r = LC.compute(gapped); } catch (e) { ok('case15: no throw', false, String((e && e.message) || e)); return; }
+  checkInvariants('case15', gapped, r);
+  const M = normalise(gapped), N = M.length;
+  const bad = [];
+  r.patterns.forEach(p => p.columns.forEach(c => {
+    let cov = 0; for (let i = 0; i < N; i++) if (M[i][c] !== '-') cov++;
+    if (cov < 0.5 * N) bad.push('col ' + c + ' (' + cov + '/' + N + ' bases)');
+  }));
+  ok('case15: no pattern column has < 50 % bases', bad.length === 0, 'bad=' + JSON.stringify(bad.slice(0, 10)));
 }
 function case16_size() {
-  // TODO-GLM: makeRandom(1000, 600, 0.03, 21) with a planted 30-row group at 5 columns. Time compute; print ms.
-  // Expect: finished, the group found, time < 30000 ms.
+  const raw = makeRandom(1000, 600, 0.03, 21);
+  const rr = rnd(31), all = Array.from({ length: 1000 }, (_, i) => i);
+  for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(rr() * (i + 1)); const t = all[i]; all[i] = all[j]; all[j] = t; }
+  const prows = all.slice(0, 30).sort((a, b) => a - b);
+  const pcols = [50, 150, 250, 350, 550];
+  const plantMinority = (seqs, rows, cs) => cs.reduce((s, c) => {
+    const cnt = {};
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i][c]; cnt[ch] = (cnt[ch] || 0) + 1; }
+    let maj = 'A', bn = -1;
+    for (const b of 'ACGT') if ((cnt[b] || 0) > bn) { bn = cnt[b]; maj = b; }
+    return plant(s, rows, c, 'ACGT'.split('').find(x => x !== maj));
+  }, seqs);
+  const seqs = plantMinority(raw, prows, pcols);
+  const t0 = Date.now();
+  let r = null;
+  try { r = LC.compute(seqs); } catch (e) { ok('case16: no throw', false, String((e && e.message) || e)); return; }
+  const ms = Date.now() - t0;
+  console.log('  case16: compute took ' + ms + ' ms (rows=' + r.rows + ', items=' + r.items + ', pairs=' + r.pairs + ', called=' + r.called + ')');
+  checkInvariants('case16', seqs, r);
+  ok('case16: finished in under 30000 ms', ms < 30000, ms + ' ms');
+  const hit = r.patterns.filter(p => p.rows.length <= 32 && prows.every(x => p.rows.includes(x)));
+  ok('case16: planted 30-row group found', hit.length >= 1,
+    'hits=' + hit.length + ' first=' + (hit[0] ? JSON.stringify({ rows: hit[0].rows.length, columns: hit[0].columns, strong: hit[0].strong }) : 'none'));
 }
 
 const CASES = [case01_tinyInputs, case02_identicalRows, case03_caseAndU, case04_missingData, case05_raggedRows,

@@ -1,7 +1,7 @@
 # Progress: lc-edge
 
 ## Current phase
-phase 2 (case09 .. case16)
+all phases done
 
 ## Log
 - case01_tinyInputs: 0/1/2-row, 3-identical, length-0 and single-column inputs; no throw, called 0, no patterns.
@@ -12,12 +12,11 @@ phase 2 (case09 .. case16)
 - case06_plantedGroup: 8 rows planted at 6 columns (40x300, seed 11); one strong pattern with exactly those rows, columns include all 6.
 - case07_nestedGroups: 16-row group plus 6-row subgroup (48x400, seed 13); both strong; 6-row parent/strongParent is the 16-row pattern; its columns are its own 5.
 - case08_twoSeparateGroups: two disjoint 7-row groups of 4 columns (50x300, seed 17); two strong patterns, disjoint rows, no parent link.
-
-## BROWSER_CHECK_FAILED (run 1, 20261204-231539)
-```
-FAIL lc-edge: TODO-GLM markers left: 8 || case09_pureNoise: no assertion || case10_rowPermutation: no assertion || case11_columnPermutation: no assertion || case12_ownShare: no assertion || case13_otherOptions: no assertion || case14_determinism: no assertion || case15_gapRichColumns: no assertion || case16_size: no assertion
-```
-The wrapper script ran BROWSER_CHECK_CMD after this run's commit and it
-failed (see output above). The commit was NOT reverted - fix it forward
-in the next run, or a human can inspect and revert manually. Remove this
-section once resolved.
+- case09_pureNoise: 20 unplanted 30x300 inputs (seeds 1..20, noise 0.05); per-seed called/strongCount printed; strongCount 0 expected for >= 18 of 20 seeds.
+- case10_rowPermutation: case07 input with a seeded row permutation (seed 101); the set of (sorted rows + sorted columns) of strong patterns is identical after mapping rows back; a difference is a FINDING.
+- case11_columnPermutation: case07 input with a seeded column permutation (seed 103); strong patterns identical after mapping columns back; called-count difference reported, only strong patterns asserted.
+- case12_ownShare: case07 input plus 3 extra rows carrying one 16-row column; called constant and strongCount never decreases as ownShare goes 1 -> 0.5; ownShare 1.5 and -1 do not throw.
+- case13_otherOptions: case06 input under shuffles 1/5/10 x seeds 1/2/3 (planted group found strong each time) and strongCols 1/5 (strong flag follows the column count).
+- case14_determinism: case07 input computed 3 times gives identical JSON; compute does not modify its input array or strings.
+- case15_gapRichColumns: case06 input with 24/40 rows gapped at 50 columns (incl. two planted ones); no pattern column has < 50 % bases.
+- case16_size: 1000x600 (seed 21) with a planted 30-row group at 5 columns; group found, run time printed, < 30000 ms.
