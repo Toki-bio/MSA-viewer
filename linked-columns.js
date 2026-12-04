@@ -71,11 +71,15 @@
       cov.push(cv);
       if (nc < P.core * N) continue;
       var letters = Object.keys(by).sort(function (x, y) { return by[y].length - by[x].length || (x < y ? -1 : 1); });
-      for (var k = 1; k < letters.length; k++) {
+      // letters tied for the highest count are all items (owner 2026-12-04), each against the first other tied letter;
+      // otherwise every letter but the most common one is an item
+      var top = letters.length ? by[letters[0]].length : 0, tied = 0;
+      while (tied < letters.length && by[letters[tied]].length === top) tied++;
+      for (var k = tied > 1 ? 0 : 1; k < letters.length; k++) {
         var rows = by[letters[k]];
         if (rows.length < P.minCarriers) continue;
         var b = new Bits(N); rows.forEach(function (r) { setBit(b, r); });
-        items.push({ col: c, letter: letters[k], majority: letters[0], set: b, n: rows.length });
+        items.push({ col: c, letter: letters[k], majority: letters[k === 0 ? 1 : 0], set: b, n: rows.length });
       }
     }
     var pairs = [];

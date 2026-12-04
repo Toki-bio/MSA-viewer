@@ -12576,7 +12576,7 @@ check('Residue selection: the right-click menu copies the selected bases as plai
 // tree of row patterns (letters at different columns carried by the same rows, beating 5 column shuffles); only patterns
 // marked by >= 3 columns unless Show weak is ticked (owner's choice: tree + >= 3 columns). Clicking a pattern selects its
 // rows and marking columns. Fixture: 29 SubFam rows of eastern mole SINEs (tests/fixtures/linked-columns/); known answer
-// from tests/linked-columns/linked_columns.test.js: 7 strong patterns, 29 in all, the s2 pattern = rows 01 13 29 14.
+// from tests/linked-columns/linked_columns.test.js: 7 strong patterns, 32 in all, the s2 pattern = rows 01 13 29 14.
 check('Linked columns: tree of strong patterns, weak ones on request, a click selects rows and columns (full, block, canvas)', async (page) => {
   const fs = require('fs');
   const fa = fs.readFileSync(require('path').join(__dirname, '..', 'fixtures', 'linked-columns', 'saq_subfam_n30.aln.fa'), 'utf8');
@@ -12620,7 +12620,7 @@ check('Linked columns: tree of strong patterns, weak ones on request, a click se
     if (stale.nodes !== 0 || stale.rows !== 0 || !stale.status) bad.push(`${mode}: after an alignment change a click gave ${JSON.stringify(stale)}`);
     out[mode] = { strongN, allN, sel, share85, share90, stale };
     if (strongN !== 7) bad.push(`${mode}: ${strongN} strong patterns, expected 7`);
-    if (allN !== 29) bad.push(`${mode}: ${allN} patterns with weak ones, expected 29`);
+    if (allN !== 32) bad.push(`${mode}: ${allN} patterns with weak ones, expected 32`);
     if (!sel || sel.rows.join(',') !== '01,13,14,29' || sel.cols < 3 || !sel.on) bad.push(`${mode}: click on the 4-row pattern gave ${JSON.stringify(sel)}`);
   }
   return { pass: !bad.length, detail: bad.length ? bad.join('; ') + ' | ' + JSON.stringify(out) : JSON.stringify(out) };

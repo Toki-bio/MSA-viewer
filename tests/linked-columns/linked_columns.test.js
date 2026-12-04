@@ -6,7 +6,8 @@
  *  - toy_pair: columns 4 and 9 change in exactly the same 4 of 10 rows: 4 carriers, 1.6 expected, ratio 2.5.
  *  - toy_nested: a 6-row change (columns 3, 7) and a 3-row change (columns 9, 11) inside it: the 3-row
  *    pattern must sit under the 6-row one.
- *  - saq_subfam_n30: 29 SubFam rows (N = 30) of 866 s1-s9 copies. 281 pairs beat 5 column shuffles; the
+ *  - saq_subfam_n30: 29 SubFam rows (N = 30) of 866 s1-s9 copies. 291 pairs beat 5 column shuffles (281 before tied
+ *    letters both became items, owner 2026-12-04); the
  *    7 strong patterns (>= 3 marking columns) are branch B (14 rows) > 12-row core > two 10-row groups,
  *    branch A without the s2 rows (12) > 10-row core, and the 4 s2 rows. A column marks a pattern by ALL rows
  *    carrying its letter (the prototype counted only rows covering both columns and so gave column 23,
@@ -35,8 +36,10 @@ function ok(name, cond, detail) { if (cond) console.log('  ok  ' + name); else {
 {
   const s = readFa('toy_nested.fa');
   const r = LC.compute(s.map(x => x.seq));
-  const big = r.patterns.find(q => q.rows.length === 6), small = r.patterns.find(q => q.rows.length === 3);
+  // columns 3 and 7 split the rows 6/6: both halves are patterns (tied letters are both items); the 3-row group is in rows 1-6
+  const big = r.patterns.find(q => q.rows.length === 6 && q.rows.includes(0)), small = r.patterns.find(q => q.rows.length === 3);
   ok('toy nested: 6-row and 3-row patterns', big && small, JSON.stringify(r.patterns.map(q => q.rows.length)));
+  ok('toy nested: a 6/6 tie gives both halves as patterns (tied letters are both items)', r.patterns.filter(q => q.rows.length === 6).map(q => q.rows.join(',')).sort().join(' | ') === '0,1,2,3,4,5 | 6,7,8,9,10,11', JSON.stringify(r.patterns.map(q => q.rows)));
   ok('toy nested: the 3-row pattern sits under the 6-row one', big && small && small.parent === big.id, small && small.parent);
   ok('toy nested: columns 9 and 11 mark the 3-row pattern only', small && small.columns.join(',') === '8,10' && !big.columns.includes(8), small && small.columns.join(','));
 }
@@ -45,7 +48,7 @@ const saq = readFa('saq_subfam_n30.aln.fa');
 const name = i => saq[i].id.replace('saq_n30_', '');
 {
   const r = LC.compute(saq.map(x => x.seq));
-  ok('saq N=30: 281 pairs called', r.called === 281, r.called);
+  ok('saq N=30: 291 pairs called', r.called === 291, r.called);
   const strong = r.patterns.filter(p => p.strong);
   ok('saq N=30: 7 strong patterns', strong.length === 7, strong.length);
   const sig = strong.map(p => p.rows.length + ':' + (p.strongParent ? r.patterns.find(q => q.id === p.strongParent).rows.length : '-')).sort().join(' ');
@@ -57,12 +60,12 @@ const name = i => saq[i].id.replace('saq_n30_', '');
     p2 && p2.columns.includes(22) && strong.filter(p => p.rows.length === 10).every(p => !p.columns.includes(22)));
 }
 // Column share is adjustable (owner 2026-12-04): it changes which columns mark a pattern, never the called pairs.
-// N=30 rows: share 0.9 -> 7 strong, 0.85 -> 9, 0.5 -> 15; strong patterns never get fewer as the share drops.
+// N=30 rows: share 0.9 -> 7 strong, 0.85 -> 9, 0.5 -> 20; strong patterns never get fewer as the share drops.
 {
   const at = s => LC.compute(saq.map(x => x.seq), { ownShare: s });
   const a85 = at(0.85), a50 = at(0.5);
-  ok('saq N=30, column share 85 %: 9 strong patterns, still 281 pairs', a85.strongCount === 9 && a85.called === 281, a85.strongCount + '/' + a85.called);
-  ok('saq N=30, column share 50 %: 15 strong patterns', a50.strongCount === 15, a50.strongCount);
+  ok('saq N=30, column share 85 %: 9 strong patterns, still 291 pairs', a85.strongCount === 9 && a85.called === 291, a85.strongCount + '/' + a85.called);
+  ok('saq N=30, column share 50 %: 20 strong patterns', a50.strongCount === 20, a50.strongCount);
   const seq = [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.5].map(s => at(s).strongCount);
   ok('saq N=30: strong patterns never fewer as the column share drops', seq.every((v, i) => !i || v >= seq[i - 1]), seq.join(','));
 }
