@@ -206,6 +206,7 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
       <a href="#cl-kmer">4.2 k-mer groups</a>
       <a href="#cl-snp">4.3 Diagnostic SNPs</a>
       <a href="#cl-quality">4.3.1 Quality, breakpoints, presets</a>
+      <a href="#cl-linked">4.3.2 Linked columns (experimental)</a>
       <a href="#cl-2d">4.4 2D analysis</a>
       <a href="#cl-understanding">4.5 Group explorer</a>
       <a href="#cl-layers">4.6 Colour layers</a>
@@ -444,6 +445,7 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
   <p>A feature panel that has an example shows a small <strong>Example</strong> pill (in a window, beside its title bar buttons). A click opens the example in a new tab: the viewer loads the example file, runs the feature, and shows a closable note that says what the result is. The same thing can be opened by a link: <code>?url=&lt;file&gt;&amp;title=&lt;title&gt;&amp;demo=&lt;id&gt;</code>. The ids are <code>kmer</code>, <code>snp</code>, <code>bicluster</code>, <code>trim</code>, <code>autocolour</code>, <code>macse</code>, <code>codon</code>, <code>dotplot</code>, <code>repeats</code>, <code>resites</code>, <code>reads</code> and <code>tree</code>. An id the viewer does not know does nothing. The example files are in the <code>examples</code> folder of the repository.</p>
 
   <h3 id="gs-updates">1.7 Recent Updates</h3>
+  <p><strong>Build v360</strong>: <strong>Linked columns</strong> (experimental, untested) - Clustering &gt; Find linked columns shows, as a tree, groups of rows that carry unusual letters at several columns together, nested groups included; a click selects a group's rows and columns (&sect;4.3.2).</p>
   <p><strong>Build v358</strong>: the gradient's matches end at their highest score (no padding to reach Min length) and need a <strong>Min score</strong> (default 40) that removes chance matches.</p>
   <p><strong>Build v357</strong>: <strong>Position-in-consensus gradient</strong> - Display &gt; Gradient colours every residue by its position in a chosen consensus (a row or a pasted monomer or SINE), found by local alignment on both strands, so each monomer of a tandem array shows the same colour sweep. The same settings open from Search and from Repeats (Monomers by consensus; a Tandem unit can be the consensus), and a consensus key window points out every residue at a chosen consensus position (&sect;5.3.1).</p>
   <p><strong>Version 1.34.1</strong> (build v338) and <strong>1.34.0</strong> (build v330). Builds v244 to v338 also changed these things:</p>
@@ -1029,6 +1031,12 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
       <td>Unchanged</td>
     </tr>
     <tr>
+      <td><strong>Linked columns</strong> (experimental)</td>
+      <td>Find linked columns</td>
+      <td>Unusual letters at different columns that the same rows carry together, shown as a tree of nested row groups. A click selects a group's rows and the columns that mark it.</td>
+      <td>Unchanged</td>
+    </tr>
+    <tr>
       <td><strong>2D analysis</strong></td>
       <td>Show 2D</td>
       <td>Rectangles over stretches where a subset of rows share a local pattern. Overlay only.</td>
@@ -1234,6 +1242,60 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     least 2 of them (groups with up to 5 features) or at least 30% of them, rounded up (larger groups)</li>
     <li>The algorithm iterates with progressively relaxed thresholds to recover smaller families</li>
   </ul>
+
+  <h3 id="cl-linked">4.3.2 Linked columns (experimental)</h3>
+  <div class="note">
+    Experimental and not yet tested on real work: the results may change. Tell us what it gets wrong.
+  </div>
+  <p>
+    <strong>Find linked columns</strong> looks for unusual letters at <em>different</em> columns that the same rows
+    carry together. Rows that share several such letters form a group; groups inside larger groups form a tree
+    (for example: branch &gt; group of subfamilies &gt; subfamily). Unlike Find SNP groups, a row can belong to a group
+    and to the smaller group inside it, so nested subfamilies are seen. The idea comes from MASE (Faulkner and Jurka 1988).
+  </p>
+  <p>How it works:</p>
+  <ul>
+    <li>An unusual letter is any letter at a column that is not the column's most common letter (when two letters tie
+    for most common, both count). Only A, C, G and T count; gaps, N and other codes are treated as missing. Only
+    columns where at least half the rows have a base are used.</li>
+    <li>Two unusual letters at two columns are <em>linked</em> when at least 3 rows carry both and they share more rows
+    than chance gives. Chance is measured, not assumed: the alignment is copied 5 times with each column's letters
+    shuffled among the rows, and a pair is linked only if it beats the best shuffled pair with as many shared rows.</li>
+    <li>Linked pairs carried by nearly the same rows (90 %) are one group. A column <em>marks</em> a group when at least
+    the <strong>Column share</strong> (default 90 %) of the rows carrying its letter are the group's rows.</li>
+    <li>A group marked by 3 or more columns is <em>strong</em>. Each group sits under the smallest larger group that
+    holds at least 90 % of its rows.</li>
+  </ul>
+  <p>Reading and using the result:</p>
+  <ul>
+    <li>Each line of the tree reads like <code>P3: 12 rows, 5 columns</code>. Hover it to see the rows and the columns
+    with their letter changes (for example <code>23 T&gt;C</code>).</li>
+    <li>Click a line: the group's rows and its marking columns are selected in the alignment, so you can look at them,
+    copy them or align them on their own.</li>
+    <li><strong>Show weak patterns</strong> adds, faded, the groups marked by only 1 or 2 columns. They are less sure.</li>
+    <li><strong>Column share</strong>: lower it to let more columns mark a group (more groups become strong), raise it
+    to be stricter. Changing it runs the search again. The linked pairs themselves do not change.</li>
+    <li>If you edit the alignment after a run (delete, add or change rows or columns), the tree is removed: run it again.</li>
+  </ul>
+  <p>How to test it:</p>
+  <ol>
+    <li>Open the <a href="https://toki-bio.github.io/MSA-viewer/?url=https://toki-bio.github.io/MSA-viewer/examples/svk_k4.fa&amp;title=SVK%20SINE%20(K1%E2%80%93K4)">starter SINE alignment</a> (40 copies, 10 each of subfamilies K1-K4). Open Clustering and
+    press <strong>Find linked columns</strong>. Expected: 11 strong groups. The K3 copies come out as nested groups
+    (10 K3 + 1 K1, then 9, 8 and 7 K3 copies), the K4 copies as a group of 10 (plus 3 K1) with smaller K4 groups under it,
+    and 9 of the 10 K2 copies (plus 1 K1) as one group. Click a group: its rows and columns turn selected.</li>
+    <li>Open the <a href="https://toki-bio.github.io/MSA-viewer/?url=https://raw.githubusercontent.com/Toki-bio/MSA-viewer/main/tests/fixtures/linked-columns/saq_subfam_n30.aln.fa&amp;title=Scalopus%20SubFam%20rows%20(N%3D30)">29 SubFam consensus rows</a> of eastern mole (<em>Scalopus aquaticus</em>) SINE
+    subfamilies s1-s9 (SubFam, chunk size 30). Expected: 7 strong groups; the 4-row group is the s2 rows
+    (saq_n30_01, 13, 14, 29). Set Column share to 85 %: 9 strong groups.</li>
+    <li>Compare with <strong>Find SNP groups</strong> on the same alignment: it puts every row in at most one group, so it
+    shows the large groups but not the groups nested inside them.</li>
+    <li>Things worth trying: your own alignments of copies or of SubFam consensus rows; Show weak patterns on and off;
+    Column share 70-95 %; a group you know is real but which is not found (tell us).</li>
+  </ol>
+  <div class="note">
+    Few rows give weak statistics: on a small alignment few or no pairs may beat the shuffled copies. On large
+    alignments of single copies many near-identical groups appear (one row more or less makes a new group); SubFam
+    consensus rows (chunks of 20-30 copies) give the clearest trees.
+  </div>
 
   <h3 id="cl-2d">4.4 2D analysis</h3>
   <p>
