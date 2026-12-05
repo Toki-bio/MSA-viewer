@@ -445,6 +445,7 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
   <p>A feature panel that has an example shows a small <strong>Example</strong> pill (in a window, beside its title bar buttons). A click opens the example in a new tab: the viewer loads the example file, runs the feature, and shows a closable note that says what the result is. The same thing can be opened by a link: <code>?url=&lt;file&gt;&amp;title=&lt;title&gt;&amp;demo=&lt;id&gt;</code>. The ids are <code>kmer</code>, <code>snp</code>, <code>bicluster</code>, <code>trim</code>, <code>autocolour</code>, <code>macse</code>, <code>codon</code>, <code>dotplot</code>, <code>repeats</code>, <code>resites</code>, <code>reads</code> and <code>tree</code>. An id the viewer does not know does nothing. The example files are in the <code>examples</code> folder of the repository.</p>
 
   <h3 id="gs-updates">1.7 Recent Updates</h3>
+  <p><strong>Build v361</strong>: Selections &gt; &#8943; &gt; <strong>Specific SNPs</strong> lists and highlights the letters selected sequences carry and the others do not (In / Out thresholds, &sect;7.6); <strong>Names</strong> can be saved as a .txt file; Actions &gt; Selection &gt; <strong>By names...</strong> selects sequences from a pasted list or a text file (&sect;9.1).</p>
   <p><strong>Build v360</strong>: <strong>Linked columns</strong> (experimental, untested) - Clustering &gt; Find linked columns shows, as a tree, groups of rows that carry unusual letters at several columns together, nested groups included; a click selects a group's rows and columns (&sect;4.3.2).</p>
   <p><strong>Build v358</strong>: the gradient's matches end at their highest score (no padding to reach Min length) and need a <strong>Min score</strong> (default 40) that removes chance matches.</p>
   <p><strong>Build v357</strong>: <strong>Position-in-consensus gradient</strong> - Display &gt; Gradient colours every residue by its position in a chosen consensus (a row or a pasted monomer or SINE), found by local alignment on both strands, so each monomer of a tandem array shows the same colour sweep. The same settings open from Search and from Repeats (Monomers by consensus; a Tandem unit can be the consensus), and a consensus key window points out every residue at a chosen consensus position (&sect;5.3.1).</p>
@@ -1918,6 +1919,17 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     <li><strong>&rarr;</strong>: goes to the item. Clicking again steps to the next
       selected row, column range, residue block or search match.</li>
     <li><strong>x</strong>: removes the item.</li>
+    <li><strong>&#8943;</strong> (on a line that stands for sequences: selected rows, rows with selected residues, search
+      hits) opens its actions:
+      <strong>Names</strong> lists their names, with <strong>Copy</strong> (one per line) and <strong>Save .txt</strong>
+      (<em>file</em>_names.txt); <strong>FASTA</strong> copies them as aligned FASTA, gaps kept; <strong>Gather</strong>
+      puts them together under the topmost of them; <strong>Specific SNPs</strong> lists the letters these sequences
+      carry and the others do not, and highlights them in these rows (the rows stay selected). A letter counts when it
+      is in at least <em>In</em> % of these sequences (default 90 %) and at most <em>Out</em> % of the other sequences
+      (default 10 %), counting only sequences with a residue at that column; at least half of these sequences must have
+      one. Gaps, N and other ambiguity codes (in proteins X, B, Z, J) are missing data. Change In or Out to rerun; click
+      a line of the table to go to the column; <strong>Copy</strong> copies the table. To see the columns together, use
+      Only Sel (&sect;9.1) on the highlighted residues.</li>
     <li><strong>Clear selection</strong> (or <kbd>Esc</kbd> when no menu, dialog or text
       field is open) removes the selected rows, columns and residues; highlights stay. While
       typing in a cell with the Type tool, <kbd>Esc</kbd> first leaves the cell.
@@ -2163,7 +2175,10 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     order files (§9.3); <strong>Editing</strong> holds RevComp (<kbd>Ctrl+R</kbd>), <strong>RevComp All</strong>
     (reverse-complements every sequence), Duplicate (<kbd>Ctrl+U</kbd>) and SeqEdit (§8.5);
     <strong>Columns</strong> holds Copy Cols (<kbd>Ctrl+Shift+V</kbd>) and the hidden-column commands (below). To select rows by name, use
-    <em>Find</em> in the Group explorer (§4.5) or Colour Names (§9.11) followed by Sort by Color.
+    <strong>By names...</strong> in the Selection group: paste names, one per line, or read them from a text file
+    (<strong>File...</strong>), then <strong>Select</strong> (replaces the row selection) or <strong>Add to selection</strong>.
+    A line matches a sequence whose whole name is the line, or whose name up to the first space is the line (a leading
+    <code>&gt;</code> is ignored); lines that match nothing are listed.
   </p>
 
   <h3 id="ac-sort">9.2 Sort Functions</h3>

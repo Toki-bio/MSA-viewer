@@ -13,7 +13,7 @@
     <meta property="og:image" content="https://toki-bio.github.io/MSA-viewer/img/interface-layout.png">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://toki-bio.github.io/MSA-viewer/">
-    <link rel="stylesheet" href="styles.css?v=217">
+    <link rel="stylesheet" href="styles.css?v=218">
     <!-- MAFFT WASM alignment (runs locally in browser) -->
     <script src="disttbfast.js"></script>
     <script src="mafft-wasm.js"></script>
@@ -944,6 +944,7 @@
                             <div class="action-section-label">Selection</div>
                             <div class="button-group">
                                 <button id="selectAllButton" title="Select/deselect all sequences (Ctrl+A)">Select All</button>
+                                <button id="selectByNamesButton" title="Select sequences from a list of names (paste them, one per line, or read a text file)">By names...</button>
                                 <button id="copySelectedButton" title="Copy selected sequences (Alt+C)">Copy Sel</button>
                                 <button id="copyAlignmentButton" title="Copy entire alignment as FASTA">Copy Align</button>
                                 <button id="deleteSelectedButton" title="Delete selected sequences (Ctrl+Del)">Delete Sel</button>
@@ -1601,7 +1602,7 @@ B: -</pre>
     <script src="realign-region.js?v=5"></script>
     <script src="genome-fasta.js?v=2"></script>
     <script src="genome-window.js?v=4"></script>
-    <script src="script.js?v=429"></script>
+    <script src="script.js?v=430"></script>
     <script src="genome-view.js?v=6"></script>
     <script src="a11y.js?v=3"></script>
     <script src="tree-draw.js?v=179"></script>
@@ -1610,6 +1611,7 @@ B: -</pre>
     <script src="block-bicluster.js?v=19"></script>
     <script src="linked-columns.js?v=3"></script>
     <script src="linked-columns-ui.js?v=4"></script>
+    <script src="specific-snps.js?v=1"></script>
     <script>
     // All functionality moved to script.js
     </script>

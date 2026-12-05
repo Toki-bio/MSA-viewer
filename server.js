@@ -184,7 +184,7 @@ app.use((req, res, next) => {
 const PUBLIC_FILES = new Set([
     'index.html', 'manual.html', 'examples.html', 'styles.css', 'version.json',
     'script.js', 'genome-fasta.js', 'genome-window.js', 'genome-view.js', 'a11y.js', 'ab1-parser.js', 'bam-parser.js',
-    'block-bicluster.js', 'block-mask.js', 'linked-columns.js', 'linked-columns-ui.js', 'chromatogram-viewer.js', 'cluster.js', 'kmer-tree.js', 'peel.js',
+    'block-bicluster.js', 'block-mask.js', 'linked-columns.js', 'linked-columns-ui.js', 'specific-snps.js', 'chromatogram-viewer.js', 'cluster.js', 'kmer-tree.js', 'peel.js',
     'realign-region.js', 'sample-call.js', 'variant-effect.js', 'tree-draw.js', 'finder.js',
     'mafft-wasm.js', 'mafft-worker.js', 'disttbfast.js', 'disttbfast.wasm',
     'blast-worker.js', 'doter-worker.js', 'doter-word-worker.js', 'posgrad-worker.js',

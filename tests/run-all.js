@@ -102,6 +102,7 @@ const SUITES = [
   { name: 'bicluster oracle', args: ['tests/bicluster/oracle.js'] },
   { name: 'linked columns: pairs, shuffle cutoff, pattern tree', args: ['tests/linked-columns/linked_columns.test.js'] },
   { name: 'linked columns: edge cases (tiny/odd inputs, planted and nested groups, noise, order, options, size)', args: ['tests/linked-columns/edge_cases.test.js'] },
+  { name: 'specific SNPs of selected rows (thresholds, missing data, s2 rows vs random rows)', args: ['tests/specific-snps/specific_snps.test.js'] },
   { name: 'optional server security', args: ['tests/server/security.test.js'] },
   { name: 'optional server hardening', args: ['tests/server/hardening.test.js'] },
   { name: 'sequence search: Plus/Minus hits in query coordinates', args: ['tests/search/minus-strand.test.js'] },

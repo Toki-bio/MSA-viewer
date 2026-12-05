@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v360';
+const BUILD_TAG = 'v361';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -18254,8 +18254,10 @@ function handleKeyDown(e) {
         // blur saved the name, so Esc used to commit the rename
         if (document.activeElement?.classList?.contains('seq-name-edit')) return;
         // The names window of a Selections line (Names): Esc closes it alone, not the Selections menu under it
-        const namesWin = el('selNamesWindow');
-        if (namesWin && namesWin.style.display !== 'none' && namesWin.style.display !== '') { namesWin.style.display = 'none'; e.preventDefault(); return; }
+        for (const id of ['selNamesWindow', 'selSnpsWindow', 'selByNamesWindow']) {
+            const win = el(id);
+            if (win && win.style.display !== 'none' && win.style.display !== '') { win.style.display = 'none'; e.preventDefault(); return; }
+        }
         // First Esc closes whatever is open; with nothing open it clears the selection
         // (rows, columns, residues). Undo in the Selections panel brings it back.
         const somethingOpen = !!document.querySelector('#controls .menu-section.menu-open')
@@ -23243,11 +23245,17 @@ function _selectionNamesWindow(item, rows) {
         w.setAttribute('role', 'dialog');
         w.innerHTML = '<div class="sel-names-head"><strong id="selNamesTitle"></strong>'
             + '<button type="button" id="selNamesCopy" title="Copy the names, one per line">Copy</button>'
+            + '<button type="button" id="selNamesSave" title="Save the names as a text file, one per line">Save .txt</button>'
             + '<button type="button" id="selNamesClose" class="win-close" title="Close" aria-label="Close the list of names">×</button></div>'
             + '<textarea id="selNamesText" readonly spellcheck="false" aria-label="Sequence names"></textarea>';
         document.body.appendChild(w);
         el('selNamesClose').addEventListener('click', () => { w.style.display = 'none'; });
         w.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); w.style.display = 'none'; } });
+        el('selNamesSave').addEventListener('click', () => {
+            const t = el('selNamesText').value;
+            const base = (state.currentFilename || 'alignment').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_') || 'alignment';
+            _downloadBlob(new Blob([t + (t ? '\n' : '')], { type: 'text/plain;charset=utf-8' }), base + '_names.txt');
+        });
         el('selNamesCopy').addEventListener('click', () => {
             const t = el('selNamesText').value;
             navigator.clipboard.writeText(t).then(() => showMessage(`Copied ${t ? t.split('\n').length : 0} names`, 1600))
@@ -23295,6 +23303,132 @@ function _selectionGather(item, rows) {
     showMessage(`Gathered ${rows.length} sequences under ${members[0].header} (Undo restores the order)`, 2500);
 }
 
+// ---- Specific SNPs of a set of rows (owner 2026-12-05) ----
+// Letters carried by >= In % of these rows and <= Out % of the other rows (specific-snps.js). The letters are
+// highlighted as selected residues in the rows that carry them; the rows stay selected. The window keeps the rows
+// as sequence objects, so a reorder does not change which rows they are.
+let _specSnps = null;   // { members: [seq objects], title, result }
+function _specSnpsRun() {
+    const w = el('selSnpsWindow');
+    if (!_specSnps || !w) return;
+    const idx = new Map(state.seqs.map((q, i) => [q, i]));
+    const rows = _specSnps.members.map(q => idx.get(q)).filter(i => i !== undefined);
+    const pct = id => { const v = parseFloat(el(id).value); return Math.min(100, Math.max(0, isFinite(v) ? v : 0)); };
+    const inP = pct('selSnpsIn'), outP = pct('selSnpsOut');
+    const r = SpecificSnps.compute(state.seqs.map(q => q.seq), rows, { inShare: inP / 100, outShare: outP / 100, protein: isProteinAlignment() });
+    _specSnps.result = r;
+    _specSnps.rows = rows;
+    // highlight: the carriers' residues at each specific column; the rows stay selected
+    state.selectedNucs.clear();
+    state.pendingNucStart = null;
+    const prot = isProteinAlignment();
+    r.columns.forEach(c => rows.forEach(i => {
+        if (SpecificSnps._residue(state.seqs[i].seq.charAt(c.col), prot) !== c.letter) return;
+        if (!state.selectedNucs.has(i)) state.selectedNucs.set(i, new Set());
+        state.selectedNucs.get(i).add(c.col);
+    }));
+    state.selectedRows = new Set(rows);
+    _refreshRowColNucDom();
+    scheduleSelectionsPanelRefresh();
+    el('selSnpsStatus').textContent = rows.length < _specSnps.members.length
+        ? `${_specSnps.members.length - rows.length} of the sequences are no longer in the alignment. `
+        : '';
+    el('selSnpsStatus').textContent += r.nOut ? `${r.columns.length} column${r.columns.length === 1 ? '' : 's'} where a letter is in >= ${inP} % of the ${r.nSel} sequences and <= ${outP} % of the other ${r.nOut}.`
+        : 'Every sequence is in the set: there are no other sequences to compare with.';
+    const tb = el('selSnpsTable');
+    tb.textContent = '';
+    r.columns.forEach(c => {
+        const tr = document.createElement('tr');
+        tr.title = 'Click: go to this column';
+        tr.innerHTML = `<td>${c.col + 1}</td><td>${_escapeHtml(c.letter)}</td><td>${c.inN}/${c.inBase}</td><td>${c.outN}/${c.outBase}</td>`;
+        tr.addEventListener('click', () => _scrollToColumn(c.col));
+        tb.appendChild(tr);
+    });
+}
+function _selectionSpecificSnps(item, rows) {
+    let w = el('selSnpsWindow');
+    if (!w) {
+        w = document.createElement('div');
+        w.id = 'selSnpsWindow';
+        w.className = 'sel-tool-window';
+        w.setAttribute('role', 'dialog');
+        w.innerHTML = '<div class="sel-names-head"><strong id="selSnpsTitle"></strong>'
+            + '<button type="button" id="selSnpsCopy" title="Copy the table (tab-separated: column, letter, in, out)">Copy</button>'
+            + '<button type="button" id="selSnpsClose" class="win-close" title="Close (the highlighted residues stay selected)" aria-label="Close the specific SNPs">×</button></div>'
+            + '<div class="sel-snps-opts"><label title="A letter must be in at least this share of these sequences (those with a residue at the column)">In &ge; <input type="number" id="selSnpsIn" min="0" max="100" step="5" value="90"> %</label>'
+            + '<label title="... and in at most this share of the other sequences (those with a residue at the column)">Out &le; <input type="number" id="selSnpsOut" min="0" max="100" step="5" value="10"> %</label></div>'
+            + '<div id="selSnpsStatus" class="sel-snps-status"></div>'
+            + '<div class="sel-snps-scroll"><table class="sel-snps-table"><thead><tr><th>Column</th><th>Letter</th><th title="these sequences carrying the letter / with a residue">In</th><th title="other sequences carrying the letter / with a residue">Out</th></tr></thead><tbody id="selSnpsTable"></tbody></table></div>';
+        document.body.appendChild(w);
+        el('selSnpsClose').addEventListener('click', () => { w.style.display = 'none'; });
+        w.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); w.style.display = 'none'; } });
+        el('selSnpsIn').addEventListener('change', _specSnpsRun);
+        el('selSnpsOut').addEventListener('change', _specSnpsRun);
+        el('selSnpsCopy').addEventListener('click', () => {
+            const r = _specSnps?.result; if (!r) return;
+            const t = ['column\tletter\tin\tin_with_residue\tout\tout_with_residue'].concat(r.columns.map(c => [c.col + 1, c.letter, c.inN, c.inBase, c.outN, c.outBase].join('\t'))).join('\n');
+            navigator.clipboard.writeText(t).then(() => showMessage(`Copied ${r.columns.length} columns`, 1600)).catch(() => showMessage('Could not copy', 3000));
+        });
+    }
+    _specSnps = { members: rows.map(r => state.seqs[r]) };
+    el('selSnpsTitle').textContent = `Specific SNPs of ${rows.length} sequence${rows.length === 1 ? '' : 's'}`;
+    w.style.display = 'flex';
+    _specSnpsRun();
+}
+
+// ---- Select by names (owner 2026-12-05): paste a list, one name per line ----
+// A line matches a sequence whose whole name is the line, or whose name up to the first space is the line
+// (FASTA names often carry a description after the ID). Unmatched lines are reported.
+function _selectByNamesApply(add) {
+    const lines = el('selByNamesText').value.split(/\r?\n/).map(l => l.trim().replace(/^>/, '')).filter(Boolean);
+    const full = new Map(), first = new Map();
+    state.seqs.forEach((q, i) => {
+        const h = q.header.trim();
+        if (!full.has(h)) full.set(h, []); full.get(h).push(i);
+        const id = h.split(/\s+/)[0];
+        if (!first.has(id)) first.set(id, []); first.get(id).push(i);
+    });
+    const hit = new Set(), missing = [];
+    lines.forEach(l => { const m = full.get(l) || first.get(l.split(/\s+/)[0]); if (m) m.forEach(i => hit.add(i)); else missing.push(l); });
+    if (!add) state.selectedRows = new Set();
+    hit.forEach(i => state.selectedRows.add(i));
+    _refreshRowColNucDom();
+    scheduleSelectionsPanelRefresh();
+    const first0 = [...hit].sort((a, b) => a - b)[0];
+    if (first0 !== undefined && typeof _geScrollToSeq === 'function') _geScrollToSeq(state.seqs[first0].header);
+    el('selByNamesStatus').textContent = `${hit.size} sequence${hit.size === 1 ? '' : 's'} selected from ${lines.length} line${lines.length === 1 ? '' : 's'}`
+        + (missing.length ? `; not found (${missing.length}): ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? ', ...' : ''}` : '.');
+}
+function openSelectByNames() {
+    let w = el('selByNamesWindow');
+    if (!w) {
+        w = document.createElement('div');
+        w.id = 'selByNamesWindow';
+        w.className = 'sel-tool-window';
+        w.setAttribute('role', 'dialog');
+        w.innerHTML = '<div class="sel-names-head"><strong>Select by names</strong>'
+            + '<button type="button" id="selByNamesLoad" title="Read the names from a text file (one per line)">File...</button>'
+            + '<button type="button" id="selByNamesClose" class="win-close" title="Close" aria-label="Close Select by names">×</button></div>'
+            + '<textarea id="selByNamesText" spellcheck="false" placeholder="Paste names here, one per line" aria-label="Names, one per line"></textarea>'
+            + '<div class="sel-snps-opts"><button type="button" id="selByNamesSelect" title="Select exactly these sequences (the row selection is replaced)">Select</button>'
+            + '<button type="button" id="selByNamesAdd" title="Add these sequences to the selected rows">Add to selection</button></div>'
+            + '<div id="selByNamesStatus" class="sel-snps-status"></div>';
+        document.body.appendChild(w);
+        el('selByNamesClose').addEventListener('click', () => { w.style.display = 'none'; });
+        w.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); w.style.display = 'none'; } });
+        el('selByNamesSelect').addEventListener('click', () => _selectByNamesApply(false));
+        el('selByNamesAdd').addEventListener('click', () => _selectByNamesApply(true));
+        el('selByNamesLoad').addEventListener('click', () => {
+            const inp = document.createElement('input');
+            inp.type = 'file'; inp.accept = '.txt,.tsv,.csv,.list,text/plain';
+            inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; if (!f) return; f.text().then(t => { el('selByNamesText').value = t; el('selByNamesStatus').textContent = `Read ${f.name}. Press Select.`; }); });
+            inp.click();
+        });
+    }
+    w.style.display = 'flex';
+    el('selByNamesText').focus();
+}
+
 function _selectionActionsRow(item) {
     const rows = _selectionItemRows(item) || [];
     const box = document.createElement('div');
@@ -23311,6 +23445,7 @@ function _selectionActionsRow(item) {
     add('Names', 'List the names of these sequences (to read or copy)', _selectionNamesWindow, 1);
     add('FASTA', 'Copy these sequences as FASTA, as aligned (gaps kept)', _selectionCopyFasta, 1);
     add('Gather', 'Move these sequences together, under the topmost of them (Undo restores the order)', _selectionGather, 2);
+    add('Specific SNPs', 'Letters these sequences carry and the others do not (adjustable: In >= 90 %, Out <= 10 %); they are highlighted in these rows', _selectionSpecificSnps, 1);
     return box;
 }
 
@@ -23417,8 +23552,8 @@ function refreshSelectionsPanel() {
             more.className = 'sel-more';
             more.type = 'button';
             more.textContent = '⋯';
-            more.title = 'Names, FASTA, Gather';
-            more.setAttribute('aria-label', 'Names, FASTA or gather the sequences of this line');
+            more.title = 'Names, FASTA, Gather, Specific SNPs';
+            more.setAttribute('aria-label', 'Names, FASTA, gather or specific SNPs of the sequences of this line');
             more.setAttribute('aria-expanded', String(_selActionsOpenKey === item.key));
             more.addEventListener('click', () => { _selActionsOpenKey = _selActionsOpenKey === item.key ? null : item.key; refreshSelectionsPanel(); });
             row.appendChild(more);
@@ -30794,6 +30929,7 @@ function initializeAppUI() {
         'treeCopyNewickBtn': copyTreeNewick,
         'treeDownloadNewickBtn': downloadTreeNewick,
         'selectAllButton': selectAllSequences,
+        'selectByNamesButton': openSelectByNames,
         'copyColumnsButton': copySelectedColumns,
         'hideColumnsButton': hideSelectedColumns,
         'hideUnselectedColumnsButton': hideUnselectedColumns,

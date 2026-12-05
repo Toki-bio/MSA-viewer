@@ -48,7 +48,7 @@ check('rows: Names lists the selected sequences top to bottom', async (page, bas
     await page.waitForTimeout(150);
     const n = await namesShown(page);
     const want = [3, 12, 30].map(i => NAMES[i]).join('\n');
-    const okActs = JSON.stringify(acts) === JSON.stringify([{ t: 'Names', d: false }, { t: 'FASTA', d: false }, { t: 'Gather', d: false }]);
+    const okActs = JSON.stringify(acts) === JSON.stringify([{ t: 'Names', d: false }, { t: 'FASTA', d: false }, { t: 'Gather', d: false }, { t: 'Specific SNPs', d: false }]);
     return { pass: okActs && n.vis && n.text === want, detail: JSON.stringify({ acts, n, want }) };
 });
 
@@ -134,7 +134,86 @@ check('a switched-off line has its actions disabled; Columns has none; Escape cl
     await page.locator(`${lineSel('rows')} input[type="checkbox"]`).click();
     await page.waitForTimeout(300);
     const dis = await page.evaluate(() => [...document.querySelectorAll('#selectionsList .sel-actions button')].map(b => b.disabled));
-    return { pass: colsMore === 0 && closed && dis.length === 3 && dis.every(Boolean), detail: JSON.stringify({ colsMore, closed, dis }) };
+    return { pass: colsMore === 0 && closed && dis.length === 4 && dis.every(Boolean), detail: JSON.stringify({ colsMore, closed, dis }) };
+});
+
+
+// ---- 2026-12-05: Save .txt in Names, Specific SNPs, Select by names (owner) ----
+// Independent count of specific letters (not the viewer's module): a letter in >= inP of the set's rows with a base
+// and <= outP of the other rows with a base; ACGT only; >= half of the set must have a base; another row must too.
+function oracleSpecific(setIdx, inP, outP) {
+    const inSet = new Set(setIdx), L = Math.max(...REC.map(r => r.s.length)), out = [];
+    for (let c = 0; c < L; c++) {
+        const a = {}, b = {}; let na = 0, nb = 0;
+        REC.forEach((r, i) => { const x = (r.s[c] || '-').toUpperCase(); if (!'ACGT'.includes(x)) return; if (inSet.has(i)) { na++; a[x] = (a[x] || 0) + 1; } else { nb++; b[x] = (b[x] || 0) + 1; } });
+        if (!na || !nb || na < 0.5 * setIdx.length) continue;
+        for (const x of Object.keys(a)) if (a[x] >= inP * na - 1e-9 && (b[x] || 0) <= outP * nb + 1e-9) out.push(c);
+    }
+    return out;
+}
+const K3 = NAMES.map((n, i) => n.startsWith('K3_') ? i : -1).filter(i => i >= 0);
+const K2 = NAMES.map((n, i) => n.startsWith('K2_') ? i : -1).filter(i => i >= 0);
+
+check('rows: Names > Save .txt saves the names, one per line, as <file>_names.txt', async (page, baseUrl) => {
+    await open(page, baseUrl);
+    await selectAndOpen(page, () => { state.selectedRows = new Set([30, 3, 12]); });
+    await actions(page, 'rows');
+    await clickAction(page, 'Names');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#selNamesSave')]);
+    const text = fs.readFileSync(await dl.path(), 'utf8');
+    const want = [3, 12, 30].map(i => NAMES[i]).join('\n') + '\n';
+    return { pass: dl.suggestedFilename() === 'svk_k4_names.txt' && text === want, detail: JSON.stringify({ name: dl.suggestedFilename(), text, want }) };
+});
+
+check('rows: Specific SNPs lists and highlights the letters of the K3 copies (90/10, then 100/10), rows stay selected', async (page, baseUrl) => {
+    await open(page, baseUrl);
+    await page.evaluate((k) => { state.selectedRows = new Set(k); }, K3);
+    await selectAndOpen(page, () => {});
+    await actions(page, 'rows');
+    await clickAction(page, 'Specific SNPs');
+    await page.waitForTimeout(200);
+    const read = () => page.evaluate(() => ({
+        vis: getComputedStyle(document.getElementById('selSnpsWindow')).display !== 'none',
+        cols: [...document.querySelectorAll('#selSnpsTable tr')].map(tr => +tr.cells[0].textContent - 1),
+        rows: [...state.selectedRows].sort((a, b) => a - b),
+        nucRows: [...state.selectedNucs.keys()].sort((a, b) => a - b),
+        nucCols: [...new Set([...state.selectedNucs.values()].flatMap(s => [...s]))].sort((a, b) => a - b) }));
+    const a = await read();
+    const want90 = oracleSpecific(K3, 0.9, 0.1);
+    await page.fill('#selSnpsIn', '100'); await page.dispatchEvent('#selSnpsIn', 'change'); await page.waitForTimeout(150);
+    const b = await read();
+    const want100 = oracleSpecific(K3, 1, 0.1);
+    const bad = [];
+    if (!a.vis) bad.push('window not shown');
+    if (a.cols.join() !== want90.join()) bad.push(`90/10 columns ${a.cols.join(',')} != ${want90.join(',')}`);
+    if (b.cols.join() !== want100.join()) bad.push(`100/10 columns ${b.cols.join(',')} != ${want100.join(',')}`);
+    if (!want90.length || want100.length >= want90.length) bad.push(`control: expected fewer columns at 100 % (${want100.length}) than at 90 % (${want90.length})`);
+    if (a.rows.join() !== K3.join()) bad.push('rows not kept selected');
+    if (a.nucRows.some(r => !K3.includes(r))) bad.push('a residue outside the K3 rows is highlighted');
+    if (a.nucCols.join() !== [...new Set(want90)].sort((x, y) => x - y).join()) bad.push('highlighted columns differ from the list');
+    return { pass: !bad.length, detail: bad.join('; ') + ' ' + JSON.stringify({ n90: a.cols.length, n100: b.cols.length }) };
+});
+
+check('Actions > By names: pasted names select those rows (exact, ">" prefix, extra words), unknown names reported; Add keeps the old ones', async (page, baseUrl) => {
+    await open(page, baseUrl);
+    await page.evaluate(() => { state.selectedRows = new Set([0]); _refreshRowColNucDom(); });
+    await page.evaluate(() => document.getElementById('selectByNamesButton').click());
+    await page.waitForTimeout(150);
+    const list = K2.map((i, k) => k === 0 ? '>' + NAMES[i] : k === 1 ? NAMES[i] + ' some description' : NAMES[i]).concat(['no_such_copy']).join('\n');
+    await page.fill('#selByNamesText', list);
+    await page.click('#selByNamesSelect');
+    const a = await page.evaluate(() => ({ rows: [...state.selectedRows].sort((x, y) => x - y), status: document.getElementById('selByNamesStatus').textContent }));
+    await page.fill('#selByNamesText', NAMES[K3[0]]);
+    await page.click('#selByNamesAdd');
+    const b = await page.evaluate(() => [...state.selectedRows].sort((x, y) => x - y));
+    await page.keyboard.press('Escape');
+    const closed = await page.evaluate(() => getComputedStyle(document.getElementById('selByNamesWindow')).display === 'none');
+    const bad = [];
+    if (a.rows.join() !== K2.join()) bad.push(`Select gave ${a.rows.join(',')} not the K2 rows ${K2.join(',')}`);
+    if (!/not found \(1\): no_such_copy/.test(a.status)) bad.push('unknown name not reported: ' + a.status);
+    if (b.join() !== [...K2, K3[0]].sort((x, y) => x - y).join()) bad.push('Add did not keep the K2 rows: ' + b.join(','));
+    if (!closed) bad.push('Esc did not close the window');
+    return { pass: !bad.length, detail: bad.join('; ') + ' | ' + a.status };
 });
 
 (async () => {

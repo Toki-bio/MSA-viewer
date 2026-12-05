@@ -5077,3 +5077,19 @@ button.demo-pill[data-demo]:hover { background: #f5f3ff; border-color: #a78bfa; 
 .cluster-block-title .lc-experimental { font-size: 9px; font-weight: normal; color: #8a5a00; background: #fff3d6; border: 1px solid #e8c77a; border-radius: 3px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; }
 #linkedColumnsStatus:empty { display: none; }
 #linkedColumnsOptions[hidden] { display: none; }
+/* Specific SNPs and Select by names windows (Selections tab, Actions > Selection; 2026-12-05) */
+.sel-tool-window { display: none; flex-direction: column; position: fixed; top: 12vh; left: 50%; transform: translateX(-50%);
+    width: min(440px, 92vw); max-height: 70vh; background: #fff; border: 1px solid #888; border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25); z-index: 10050; padding: 6px; gap: 6px; font-size: 12px; }
+.sel-tool-window .sel-names-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.sel-tool-window .sel-names-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-snps-opts { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.sel-snps-opts input[type="number"] { width: 52px; font-size: 12px; }
+.sel-snps-status { color: #555; font-size: 11px; overflow-wrap: anywhere; }
+.sel-snps-scroll { overflow: auto; min-height: 0; flex: 1; }
+.sel-snps-table { border-collapse: collapse; width: 100%; font-family: 'Courier New', monospace; font-size: 12px; }
+.sel-snps-table th, .sel-snps-table td { border-bottom: 1px solid #e3e3e3; padding: 1px 6px; text-align: right; }
+.sel-snps-table th { position: sticky; top: 0; background: #f4f4f4; }
+.sel-snps-table tbody tr { cursor: pointer; }
+.sel-snps-table tbody tr:hover { background: #eef4ff; }
+#selByNamesText { min-height: 160px; height: 30vh; width: 100%; box-sizing: border-box; font-family: 'Courier New', monospace; font-size: 12px; resize: vertical; }
