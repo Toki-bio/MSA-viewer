@@ -13085,13 +13085,21 @@ check('Canvas wheel: line and page deltas scroll a line or a page, Ctrl+wheel is
   await loadFasta(page, Array.from({ length: 300 }, (_, i) => `>s${i}\n${'ACGTACGTAC'.repeat(30)}\n`).join(''));
   await setMode(page, 'canvas');
   await page.waitForTimeout(1000);   // settle after the render (a re-render DURING an easing stops it part-way, by design)
+  // one-off failure 2026-12-05 in a full run: pixels dy 73 after a fixed 400 ms wait; not reproduced in 38 runs
   const r = await page.evaluate(async () => {
     const c = _canvasState.canvas, out = {};
     const roll = async (o) => {
       _canvasState.offsetY = 0; _canvasState.scheduleDrawMoved(); await new Promise(res => setTimeout(res, 100));
       const passed = c.dispatchEvent(new WheelEvent('wheel', Object.assign({ deltaX: 0, bubbles: true, cancelable: true }, o)));
-      await new Promise(res => setTimeout(res, 400));
-      return { dy: Math.round(_canvasState.offsetY), passed };
+      // wait for the easing to end (not a fixed time: under load its frames come late), and record why it might
+      // have stopped short: the canvas rebuilt, or still easing at the 2 s cap
+      const t0 = performance.now();
+      await new Promise(res => setTimeout(res, 60));
+      while (_canvasState.wheelAnimating && performance.now() - t0 < 2000) await new Promise(res => setTimeout(res, 20));
+      const r = { dy: Math.round(_canvasState.offsetY), passed };
+      if (_canvasState.canvas !== c) r.rebuilt = true;
+      if (_canvasState.wheelAnimating) r.stillEasing = true;
+      return r;
     };
     out.pixels = await roll({ deltaY: 100, deltaMode: 0 });
     out.lines = await roll({ deltaY: 3, deltaMode: 1 });
