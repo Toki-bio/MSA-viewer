@@ -32,6 +32,11 @@ async function _genomeOpen(files) {
             refIds = m.refId;
         }
         await GenomeFasta.checkFai(f.fasta, fai);   // after the BAM: another assembly is the better thing to say
+        let paf = null;
+        if (f.paf) {
+            paf = await _genomeParsePaf(f.paf, fai);
+            if (paf.error) { showMessage(paf.error, 12000); return; }
+        }
         if (state.seqs && state.seqs.length && !confirm('Opening a genome closes the alignment that is open. Go on?')) return;
         if (_genome) _genomeClose();
         _clearFailedLoad();
@@ -41,7 +46,7 @@ async function _genomeOpen(files) {
         if (_canvasDeferredToken) { _canvasDeferredToken.cancelled = true; _canvasDeferredToken = null; }
         _readsFilter = { ..._READS_FILTER_DEFAULT };
         _readsOpts = { ..._READS_OPTS_DEFAULT };
-        _genome = { fasta: f.fasta, bam: f.bam, index, fai, refIds, sampleName: f.bam ? f.bam.name.replace(/\.bam$/i, '') : f.fasta.name, left: 0, barLeft: 0, dir: 1, gateBytes: _GENOME_GATE,
+        _genome = { fasta: f.fasta, bam: f.bam, index, fai, refIds, paf, sampleName: f.bam ? f.bam.name.replace(/\.bam$/i, '') : f.fasta.name, left: 0, barLeft: 0, dir: 1, gateBytes: _GENOME_GATE,
             budget: GenomeWindow.CACHE_BYTES, adopting: false, adoptAgain: false, refBusy: 0, callsTimer: 0, moved: 0, opening: false, tooWide: false, waiting: false, tlenMedian: 0, chrom: null };
         document.body.classList.add('genome-mode');
         const reads = document.getElementById('modeReads');
@@ -50,8 +55,9 @@ async function _genomeOpen(files) {
         _genomeShow(fai[0].name);
         syncQuickModeSwitch();
         const n = fai.length, src = el('sourceInfo');
-        if (src) src.textContent = f.bam ? `${f.fasta.name} + ${f.bam.name}` : f.fasta.name;
-        showMessage(`${f.fasta.name}: ${n.toLocaleString()} sequence${n === 1 ? '' : 's'}` + (f.bam ? `, reads from ${f.bam.name}, read where you look.` : ', no reads.'), 4000);
+        if (src) src.textContent = (f.bam ? `${f.fasta.name} + ${f.bam.name}` : f.fasta.name) + (f.paf ? ` + ${f.paf.name}` : '');
+        showMessage(`${f.fasta.name}: ${n.toLocaleString()} sequence${n === 1 ? '' : 's'}` + (f.bam ? `, reads from ${f.bam.name}, read where you look.` : ', no reads.')
+            + (paf ? ` Assembly B through ${paf.file} (${paf.blocks.length.toLocaleString()} block${paf.blocks.length === 1 ? '' : 's'}).` : ''), 4000);
     } catch (e) {
         console.error('genome open:', e);
         showMessage('The genome could not be opened: ' + e.message, 9000);
@@ -80,6 +86,82 @@ function _genomeClose() {
     alignmentContainer.innerHTML = '';
     const src = el('sourceInfo');
     if (src) src.textContent = 'No file loaded';
+}
+
+// ---- the second assembly (a .paf of B against A) ---------------------------------------------------------------------------
+// The PAF that draws assembly B here is made with minimap2 -cx asm5 -c --cs A.fa B.fa > x.paf (the reference first: the
+// TARGET columns then name A). paf-parser.js has held every numbering against a hand-computed control; this side only
+// matches names and places. As with a BAM, a name is the same apart from case, a 'chr' prefix, a '.version' suffix or M/MT.
+async function _genomeParsePaf(file, fai) {
+    let parsed;
+    try { parsed = PafParser.parsePAF(await file.text()); }
+    catch (e) { return { error: `${file.name} could not be read: ${e.message}` }; }
+    if (!parsed.blocks.length) return { error: `${file.name} holds no alignment. Make it with minimap2 -cx asm5 -c --cs reference.fa assemblyB.fa > ${file.name} (the reference first).` };
+    const norm = GenomeWindow.normName, tOf = new Map(), differ = [];
+    for (const e of fai) {
+        const t = parsed.targets.has(e.name) ? e.name : [...parsed.targets.keys()].find(t => norm(t) === norm(e.name));
+        if (t === undefined) continue;
+        if (parsed.targets.get(t) !== e.length) { differ.push(`${e.name}: FASTA ${e.length.toLocaleString()} bp, PAF ${parsed.targets.get(t).toLocaleString()} bp`); continue; }
+        tOf.set(e.name, t);
+    }
+    if (!tOf.size) {
+        const pafN = [...parsed.targets.keys()], fastaN = fai.map(e => e.name);
+        return { error: differ.length
+            ? 'The PAF was made against another assembly: ' + differ.slice(0, 3).join('; ') + (differ.length > 3 ? `; and ${differ.length - 3} more` : '') + '.'
+            : `No PAF target matches the reference. Reference: ${fastaN.slice(0, 3).join(', ')}; PAF targets: ${pafN.slice(0, 3).join(', ')}${pafN.length > 3 ? ', +' + (pafN.length - 3) + ' more' : ''}. You may have swapped the arguments: minimap2 takes the reference first.` };
+    }
+    const byFai = new Map(), faiOf = new Map();
+    for (const [name, t] of tOf) { byFai.set(name, parsed.byTarget.get(t) || []); faiOf.set(t, name); }
+    return { file: file.name, blocks: parsed.blocks, byFai, faiOf, queries: parsed.queries, skipped: parsed.skipped };
+}
+
+// A .paf dropped or picked while a genome is open: parsed, checked, and the view rebuilt so the lane rows appear.
+async function _genomeLoadPafDropped(file) {
+    const g = _genome;
+    if (!g) return;
+    const p = await _genomeParsePaf(file, g.fai);
+    if (p.error) { showMessage(p.error, 12000); return; }
+    g.paf = p;
+    _genomeShow(g.chrom.name);
+    const n = p.blocks.length, on = [...p.byFai.keys()].length;
+    showMessage(`${p.file}: ${n.toLocaleString()} block${n === 1 ? '' : 's'} of assembly B on ${on.toLocaleString()} of ${g.fai.length.toLocaleString()} sequences${p.skipped.length ? `, ${p.skipped.length.toLocaleString()} line${p.skipped.length === 1 ? '' : 's'} skipped (malformed)` : ''}. The toolbar's jump box takes B places now: b1:1,000.`, 7000);
+}
+
+// `b1` or `b1:1,000` (or a range) in the jump box: a place on assembly B, resolved through the PAF's exact CIGAR/cs walk
+// (paf-parser.js mapBtoA). Naming a B contig wins over chromosome names, which A-only files never share with B.
+// Returns true once it has answered; false lets the chromosome parser go on.
+function _pafJump(text) {
+    const g = _genome, P = g && g.paf;
+    if (!P) return false;
+    const t = String(text || '').replace(/,/g, '').trim();
+    if (!t) return false;
+    const colon = t.lastIndexOf(':'), name = (colon > 0 ? t.slice(0, colon) : t).trim();
+    if (!P.queries.has(name)) return false;
+    if (colon < 0 && /^\d+$/.test(name)) return false;   // a bare number is a position of this chromosome, not a contig
+    const rest = colon > 0 ? t.slice(colon + 1).trim() : '';
+    if (!rest) {
+        // the contig's first PRIMARY block (tp:P), the leftmost; a secondary map of the same stretch would win otherwise
+        const mine = P.blocks.filter(b => b.qName === name);
+        const prim = b => { const tp = b.tags.get('tp'); return tp && String(tp.value) === 'P'; };
+        const block = mine.filter(prim).sort((x, y) => x.tStart - y.tStart)[0] || mine.sort((x, y) => x.tStart - y.tStart)[0];
+        if (!block) { showMessage(`${name} has no aligned block on this reference.`, 6000); return true; }
+        const fai = P.faiOf.get(block.tName);
+        if (fai && fai !== g.chrom.name) _genomeShow(fai);
+        _readsFit(block.tStart, block.tEnd - 1);
+        return true;
+    }
+    const m = /^([\d\s]+?)(?:\s*(?:-|–|\.\.)\s*([\d\s]+))?$/.exec(rest);
+    if (!m) { showMessage(`After the colon give positions of ${name}: ${name}:1,000 or ${name}:1,000-2,000.`, 8000); return true; }
+    const n = x => parseInt(String(x).replace(/\s/g, ''), 10);
+    let from = n(m[1]) - 1, to = m[2] != null ? n(m[2]) - 1 : from;
+    if (to < from) [from, to] = [to, from];
+    const a = PafParser.mapBtoA(P, name, from), b = m[2] != null ? PafParser.mapBtoA(P, name, to) : a;
+    if (!a.hit) { showMessage(`${name}:${(from + 1).toLocaleString()} is in no aligned block of ${name}: it lies outside what the PAF aligns to the reference.`, 8000); return true; }
+    const fai = P.faiOf.get(a.tName);
+    if (fai && fai !== g.chrom.name) _genomeShow(fai);
+    if (b.hit && b.tName === a.tName && m[2] != null) _readsFit(a.tPos, b.tPos);
+    else readsGoTo(a.tPos, { sort: false });
+    return true;
 }
 
 function _genomeUi(on) {
@@ -201,7 +283,9 @@ function _genomeWire(v) {
     }, { passive: false });
 }
 function _genomeJump(text) {
-    const g = _genome, L = GenomeWindow.parseLocus(text, g.fai);
+    const g = _genome;
+    if (_pafJump(text)) return;   // a place on assembly B (b1:1,000) before a chromosome reading
+    const L = GenomeWindow.parseLocus(text, g.fai);
     if (L.error) { showMessage(L.error, 6000); return; }
     if (L.name && L.name !== g.chrom.name) _genomeShow(L.name);
     if (!L.rest) return;

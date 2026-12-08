@@ -11244,6 +11244,15 @@ async function _sniffReadsKind(file) {
  */
 async function _routeReadsFile(file, indexFile = null) {
     if (/\.vcf(\.gz)?$/i.test(file.name) && bamState.reads && bamState.reads.length) { await _readsLoadVcf(file); return true; }
+    // a .paf of assembly B against the open reference: needs the reference (the genome view) first
+    if (/\.paf$/i.test(file.name)) {
+        if (!_genome) {
+            showMessage(`A .paf (minimap2 of assembly B against a reference) needs the reference first: open the genome (FASTA with its .fai), then the .paf again.`, 9000);
+            return true;
+        }
+        await _genomeLoadPafDropped(file);
+        return true;
+    }
     const kind = await _sniffReadsKind(file);
     if (!kind) return false;
     const hasAlignment = !!(state.seqs && state.seqs.length > 0);
@@ -12006,7 +12015,10 @@ let _readsCompact = false;
 const _readsTrackH = () => (_readsCompact ? _READS_COMPACT_H : _READS_TRACK_H);
 const _readsGeneH = () => (_readsView ? _readsView.geneH : 0);
 const _readsVcfH = () => (_readsView ? _readsView.vcfH : 0);
-const _readsHeadH = () => _READS_REF_H + _READS_SCALE_H + _COV_H + _readsGeneH() + _readsVcfH() + _READS_STATUS_H;
+// the second assembly (a .paf of assembly B aligned to the open reference): its blocks ride first-fit lanes like the genes
+const _PAF_LANE = 14, _PAF_LANES = 6;
+const _readsPafH = () => (_readsView ? _readsView.pafH : 0);
+const _readsHeadH = () => _READS_REF_H + _READS_SCALE_H + _COV_H + _readsGeneH() + _readsVcfH() + _readsPafH() + _READS_STATUS_H;
 // Zoom: px per base, from the whole region to _READS_CELL. Letters need _READS_LETTERS px; past _READS_MAX_DRAWN aligned
 // bases on screen only coverage is drawn: about 40 kb at 30x, the whole of a few long reads (igv.js: a fixed 30 kb). The spacer is capped (an element stops growing near 33
 // million px, 2.8 Mb at 12 px per base) and its scroll range mapped onto the pile: _readsLeft / _readsSetLeft.
@@ -12121,6 +12133,22 @@ function _readsGeneLanes() {
         g.lane = l;
     }
     return { genes, h: ends.length ? ends.length * _READS_GENE_LANE + 4 : 0 };
+}
+// Blocks of assembly B on the open chromosome (a .paf, minimap2 B aligned to the open reference), in the gene rows'
+// first-fit lanes from their target spans. The view reads target coordinates: the block sits at its PAF target span,
+// and its own B span is in the tooltip and the jump box.
+function _pafLanes() {
+    const P = _genome && _genome.paf;
+    if (!P) return { blocks: [], h: 0 };
+    const blocks = (P.byFai.get(bamState.refName) || []).slice().sort((x, y) => x.tStart - y.tStart || y.tEnd - x.tEnd);
+    const ends = [];
+    for (const b of blocks) {
+        let l = ends.findIndex(e => e <= b.tStart);
+        if (l < 0) l = ends.length < _PAF_LANES ? ends.length : _PAF_LANES - 1;
+        ends[l] = Math.max(ends[l] || 0, b.tEnd);
+        b.lane = l;
+    }
+    return { blocks, h: ends.length ? ends.length * _PAF_LANE + 4 : 0 };
 }
 function _readsDrawGenes(v, a, b, X, top) {
     const { ctx, w } = v, H = v.geneH, sl = _readsLeft(), COL = '#3b6ea5', clampX = x => Math.max(-4, Math.min(w + 4, x));
@@ -12269,6 +12297,79 @@ function _readsDrawVcf(v, a, b, X, top) {
             ctx.fillRect(x, top + _READS_VCF_SITE_H + k * _READS_VCF_GT_H, tw, _READS_VCF_GT_H - 1);
         }
     }
+}
+// Assembly B: every aligned block a bar in its lane, in the read painter's own vocabulary — the same strand colours as
+// the reads (pink forward, blue reverse), red mismatch letters from the PAF's cs, orange insertion ticks, grey deletion
+// fills — so B's differences from the reference read like a read's. A secondary block sits behind at the reads' MAPQ-0
+// fade. cs and cg both run along the target's forward strand, so one walk through the ops, from tStart, draws any
+// strand without a case split.
+function _readsDrawPaf(v, a, b, X, top) {
+    const { ctx, w } = v, cell = v.cell, sl = _readsLeft(), blocks = v.paf || [];
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, top, w, v.pafH);
+    ctx.fillStyle = '#ddd'; ctx.fillRect(0, top + v.pafH - 1, w, 1);
+    ctx.fillStyle = '#666'; ctx.font = '9px monospace'; ctx.textAlign = 'right';
+    ctx.fillText('assembly B', _READS_NAME_W - 4 - sl, top + 7);
+    ctx.textAlign = 'center';
+    const letters = cell >= _READS_LETTERS, showAll = letters && _readsDisplayMode !== 'diff';
+    const refSeq = bamState.refSeq, rb = bamState.refBase || 0, rLo = rb, rHi = rb + refSeq.length;
+    for (const blk of blocks) {
+        if (blk.tEnd <= a || blk.tStart >= b) continue;
+        const y = top + 2 + blk.lane * _PAF_LANE, x0 = Math.max(-4, X(blk.tStart)), x1 = Math.min(w + 4, X(blk.tEnd));
+        if (x1 <= x0) continue;
+        const tp = blk.tags.get('tp'), sec = tp && String(tp.value) === 'S';
+        const [barFill, barEdge] = blk.strand === '+' ? ['#f3d3d6', '#b0606a'] : ['#d3dbf3', '#5a6fb0'];
+        ctx.globalAlpha = sec ? 0.35 : 1;
+        ctx.fillStyle = barFill; ctx.fillRect(x0, y, Math.max(1, x1 - x0), 10);
+        ctx.strokeStyle = barEdge; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.moveTo(x0, y + 10); ctx.lineTo(x1, y + 10); ctx.stroke();
+        // the contig's name, on white, where it does not run into the last one in this lane (the gene rows' rule)
+        const name = blk.qName + (sec ? ' (2nd)' : ''), twN = ctx.measureText(name).width, nx = x0 + 2;
+        if (nx >= (v._pafNameEnd?.[blk.lane] || 0) && nx + twN < w) {
+            ctx.fillStyle = '#fff'; ctx.fillRect(nx - 1, y, twN + 2, 11);
+            ctx.font = '9px sans-serif'; ctx.textAlign = 'left';
+            ctx.fillStyle = sec ? '#777' : '#1f3f63'; ctx.fillText(name, nx, y + 5.5);
+            ctx.font = '9px monospace'; ctx.textAlign = 'center';
+            (v._pafNameEnd || (v._pafNameEnd = []))[blk.lane] = nx + twN + 6;
+        }
+        ctx.globalAlpha = 1;
+        // differences: one walk through cs (or cg, which has no bases) along the target
+        let t = blk.tStart;
+        const mis = [], ticks = [], dels = [];
+        for (const o of blk.cs || blk.cigar || []) {
+            if (o.op === ':' || o.op === '=' || o.op === 'M') {
+                if (showAll && refSeq) for (let p = Math.max(t, a, rLo); p < Math.min(t + o.len, b, rHi); p++)
+                    mis.push(p, (refSeq[p - rb] || 'N').toUpperCase(), null);
+                t += o.len;
+            } else if (o.op === '*' || o.op === 'X') { mis.push(t, o.qry || null, 1); t += o.len; }
+            else if (o.op === '+' || o.op === 'I') ticks.push(t);
+            else if (o.op === '-' || o.op === 'D') { if (o.len) dels.push([t, t + o.len]); t += o.len; }
+            else if (o.op === '~') t += o.len;
+            else if (o.op === 'N') dels.push([t, t + o.len]), t += o.len;
+        }
+        for (const [s, e] of dels) { const d0 = Math.max(X(s), -4), d1 = Math.min(X(e), w + 4); if (d1 > d0) { ctx.fillStyle = '#b0b0b0'; ctx.fillRect(d0, y + 2, Math.max(1, d1 - d0), 8); } }
+        ctx.strokeStyle = '#e67e22'; ctx.lineWidth = 1.5;
+        for (const p of ticks) { if (p < a || p >= b) continue; const x = X(p); ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.lineTo(x, y + 11); ctx.stroke(); }
+        if (!letters) {
+            ctx.fillStyle = '#e74c3c';
+            for (let i = 0; i < mis.length; i += 3) if (mis[i + 2] !== null) ctx.fillRect(X(mis[i]), y + 2, Math.max(1, cell), 8);
+        } else {
+            for (let i = 0; i < mis.length; i += 3) {
+                if (mis[i + 1] == null) { ctx.fillStyle = '#e74c3c'; ctx.fillRect(X(mis[i]), y + 2, Math.max(1, cell), 8); continue; }
+                ctx.globalAlpha = mis[i + 2] ? 1 : 0.5;
+                ctx.fillStyle = mis[i + 2] ? '#e74c3c' : baseColorRef(mis[i + 1]);
+                ctx.fillText(mis[i + 1], X(mis[i]) + cell / 2, y + 5.5);
+            }
+            ctx.globalAlpha = 1;
+        }
+    }
+}
+function _pafTip(b) {
+    return `<b>${_escapeHtml(b.qName)}</b>${b.strand === '-' ? ' (as its reverse complement)' : ''}<br>` +
+        `${_genome ? _genome.chrom.name : b.tName}:${(b.tStart + 1).toLocaleString()}-${b.tEnd.toLocaleString()} (${(b.tEnd - b.tStart).toLocaleString()} bp)<br>` +
+        `assembly B ${_escapeHtml(b.qName)}:${(b.qStart + 1).toLocaleString()}-${b.qEnd.toLocaleString()} of ${(b.qLen || 0).toLocaleString()} bp<br>` +
+        `MAPQ ${b.mapq === 255 ? 'none (255)' : b.mapq}, identity ${(b.identity * 100).toFixed(1)}%` +
+        (b.inv ? '<br>an inversion (tp:I)' : '') +
+        '<br><i>click: fit this block</i>';
 }
 function _readsDefaultStatus() {
     const { reads, nTracks = 0 } = bamState;
@@ -12772,9 +12873,9 @@ function renderReadsAlignment() {
     spacer.appendChild(canvas);
     alignmentContainer.appendChild(spacer);
 
-    const lanes = _readsGeneLanes();
+    const lanes = _readsGeneLanes(), pafL = _pafLanes();
     const v = _readsView = {
-        genes: lanes.genes, geneH: lanes.h, vcfH: _readsVcfHeight(), canvas, spacer, ctx: canvas.getContext('2d'), w: 0, h: 0, dpr: 0, cell: keep ? keep[2] : _READS_CELL, groups, maxClip, covMax: null, mixed: null,
+        genes: lanes.genes, geneH: lanes.h, vcfH: _readsVcfHeight(), paf: pafL.blocks, pafH: pafL.h, canvas, spacer, ctx: canvas.getContext('2d'), w: 0, h: 0, dpr: 0, cell: keep ? keep[2] : _READS_CELL, groups, maxClip, covMax: null, mixed: null,
         selected, status: null, reads, drawn: [], raf: 0, ro: null, onScroll: _genome ? _genomeOnScroll : _readsSchedule,
         fullW: _READS_NAME_W + (refEnd - refStart) * (keep ? keep[2] : _READS_CELL),
         fullH: 0
@@ -12811,6 +12912,12 @@ function _readsWireMouse(v) {
             for (let i = _readsVcfFirst(sites, p - slack); i < sites.length && sites[i].pos <= p + slack; i++) return { p, site: sites[i] };
             return null;
         }
+        const pafTop = vcfTop + v.vcfH;
+        if (y >= pafTop && y < pafTop + v.pafH) {
+            const lane = Math.floor((y - pafTop - 2) / _PAF_LANE), slack = 3 / v.cell;
+            const b = (v.paf || []).find(b => b.lane === lane && b.tStart - slack <= p && p < b.tEnd + slack);
+            return b ? { p, pafBlock: b } : null;
+        }
         if (y < _readsHeadH() || !inPlot || _readsCoverageOnly(v)) return null;
         const read = _readsReadAt(Math.floor((y - _readsHeadH() + alignmentContainer.scrollTop) / _readsTrackH()), p);
         return read ? { p, read } : null;
@@ -12840,12 +12947,12 @@ function _readsWireMouse(v) {
     });
     canvas.addEventListener('mousemove', e => {
         if (drag) return;
-        const h = hit(e), key = h ? (h.read || h.gene || h.site || 'c' + h.p) : null;
+        const h = hit(e), key = h ? (h.read || h.gene || h.site || h.pafBlock || 'c' + h.p) : null;
         canvas.style.cursor = h ? 'pointer' : '';
         if (key === shown) return;
         shown = key;
         if (!h) hideTooltip();
-        else showTooltipAt(h.read ? _readsTooltipHtml(h.read) : h.gene ? _readsGeneTip(h.gene) : h.site ? _readsVcfTip(h.site) : _readsCountsHtml(h.p), at(e), { html: true, className: 'reads-tooltip' });
+        else showTooltipAt(h.read ? _readsTooltipHtml(h.read) : h.gene ? _readsGeneTip(h.gene) : h.site ? _readsVcfTip(h.site) : h.pafBlock ? _pafTip(h.pafBlock) : _readsCountsHtml(h.p), at(e), { html: true, className: 'reads-tooltip' });
     });
     canvas.addEventListener('mouseleave', () => { shown = null; hideTooltip(); });
     canvas.addEventListener('contextmenu', e => {
@@ -12868,6 +12975,7 @@ function _readsWireMouse(v) {
         if (h.site) { readsGoTo(h.site.pos, { sort: true }); if (_readsView && _readsView.cell < _READS_CELL) { _readsView.cell = _READS_CELL; _readsSizeSpacer(_readsView); _readsCentre(h.site.pos); } return; }
         if (h.cov) { readsGoTo(h.p, { sort: true, scroll: false }); return; }
         if (h.gene) { _readsFit(Math.max(h.gene.start, bamState.refStart), Math.min(h.gene.end, bamState.refEnd) - 1); return; }
+        if (h.pafBlock) { _readsFit(h.pafBlock.tStart, h.pafBlock.tEnd - 1); return; }
         const read = h.read, rev = !!(read.flag & 0x10);
         v.selected = v.selected === read ? null : read;
         v.status = v.selected ? `${read.name}  |  pos: ${read.pos + 1}  |  ${rev ? 'reverse' : 'forward'} strand  |  cigar: ${read.cigar.map(c => c.len + c.op).join('')}  |  mapq: ${read.mapq}` : null;
@@ -12980,9 +13088,10 @@ function _readsDraw() {
     const geneTop = _READS_REF_H + _READS_SCALE_H + _COV_H;
     if (v.geneH) _readsDrawGenes(v, a, b, X, geneTop);
     if (v.vcfH) _readsDrawVcf(v, a, b, X, geneTop + v.geneH);
+    if (v.pafH) _readsDrawPaf(v, a, b, X, geneTop + v.geneH + v.vcfH);
 
     // -- Status: the selected read, or the counts --
-    const y2 = geneTop + v.geneH + v.vcfH;
+    const y2 = geneTop + v.geneH + v.vcfH + v.pafH;
     ctx.fillStyle = '#e8f0fe'; ctx.fillRect(0, y2, w, _READS_STATUS_H - 1);
     ctx.fillStyle = '#c5d8ee'; ctx.fillRect(0, y2 + _READS_STATUS_H - 1, w, 1);
     ctx.fillStyle = '#333'; ctx.font = '11px monospace'; ctx.textAlign = 'left';

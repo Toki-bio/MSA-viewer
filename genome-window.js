@@ -275,9 +275,10 @@
 
     const isGenomeSet = files => Array.from(files || []).some(f => /\.fai$/i.test(f.name));
 
-    /** The picked or dropped files of a genome by kind: { fasta, fai, bam, bai, errors }. */
+    /** The picked or dropped files of a genome by kind: { fasta, fai, bam, bai, paf, errors }. */
     function pickFiles(files) {
         const all = Array.from(files), errors = [], by = re => all.filter(f => re.test(f.name));
+        const paf = by(/\.paf$/i)[0] || null;   // the second assembly, as B-to-A minimap2 output
         // a .fa.gz in the same folder is left out when the plain FASTA is there: only a lone .fa.gz is refused (GLM audit #4)
         const fastas = by(/\.(fa|fasta|fna|fas)$/i), fais = by(/\.fai$/i);
         const fai = fais.find(i => fastas.some(f => f.name + '.fai' === i.name)) || fais[0] || null;
@@ -295,7 +296,7 @@
         if (bam && !bai && bais.length) errors.push('None of the .bai files goes with a BAM by name (x.bam with x.bam.bai or x.bai): select the BAM with its own index.');
         else if (bam && !bai) errors.push('The BAM needs its .bai: make it with samtools index, then select both.');
         if (bais.length && !bam) errors.push('A .bai came without its BAM: select the BAM too.');
-        return { fasta, fai, bam, bai, errors };
+        return { fasta, fai, bam, bai, paf, errors };
     }
 
     // As BamParser.matchReference: the same name apart from case, a 'chr' prefix, a '.version' suffix or M/MT
@@ -331,5 +332,5 @@
         return { name: hit, rest: t.slice(colon + 1).trim() };
     }
 
-    return { TILE, MAX_TILE_READS, CACHE_BYTES, GROUP, spanOf, tileRange, readKey, loadTile, recovered, assemble, TileCache, loadedRun, packWindow, createLoader, callsFor, indexBytes, firstRead, cutSpans, planView, isGenomeSet, pickFiles, matchChromosomes, parseLocus };
+    return { TILE, MAX_TILE_READS, CACHE_BYTES, GROUP, spanOf, tileRange, readKey, loadTile, recovered, assemble, TileCache, loadedRun, packWindow, createLoader, callsFor, indexBytes, firstRead, cutSpans, planView, isGenomeSet, pickFiles, matchChromosomes, parseLocus, normName };
 });

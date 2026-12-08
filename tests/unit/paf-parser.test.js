@@ -63,4 +63,24 @@ assert.strictEqual(P.parseCigarText('10Q'), null);
 assert.strictEqual(P.parseCigarText('10'), null);
 assert.deepStrictEqual(P.parseCigarText('10M1I2=3X'), [{ len: 10, op: 'M' }, { len: 1, op: 'I' }, { len: 2, op: '=' }, { len: 3, op: 'X' }]);
 
+// the genome picker routes a .paf with the reference (genome-window.js pickFiles), and normName is exported for the
+// PAF's target-name check: case, 'chr' prefix, '.version' suffix and M/MT (as matchChromosomes)
+const GW = require('../../genome-window.js');
+const named = n => ({ name: n });
+{
+    const r = GW.pickFiles([named('A.fa'), named('A.fa.fai'), named('B_to_A.paf')]);
+    assert.ok(!r.errors.length, r.errors);
+    assert.strictEqual(r.paf.name, 'B_to_A.paf');
+    assert.strictEqual(r.fasta.name, 'A.fa');
+}
+{
+    const lone = GW.pickFiles([named('B_to_A.paf')]);              // no .fai: not a genome set; the drop router says the reference is missing
+    assert.strictEqual(lone.paf.name, 'B_to_A.paf');
+    assert.ok(lone.errors.length);
+    assert.strictEqual(lone.fasta, null);
+}
+assert.strictEqual(GW.normName('chrM7.1'), 'm7');   // '.1' is the version suffix; M7 keeps its 7
+assert.strictEqual(GW.normName('ChrMT.2'), 'm');
+assert.strictEqual(GW.normName('Chr13'), '13');
+
 console.log('paf-parser: all hand-computed oracles pass (LF and CRLF)');

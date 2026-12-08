@@ -127,6 +127,7 @@ const SUITES = [
   { name: 'functional', args: ['tests/functional/run-all.js'], browser: true },
   { name: 'regression', args: ['tests/regression/run-all.js'], browser: true, timeoutMs: 7200000 },
   { name: 'genome view in the page', args: ['tests/regression/genome.js'], browser: true },
+  { name: 'assembly B (PAF) in the page', args: ['tests/regression/paf.js'], browser: true },
   { name: 'worked examples (?demo=, Example buttons)', args: ['tests/regression/demos.js'], browser: true },
   { name: 'Selections menu: Names, FASTA, Gather', args: ['tests/regression/selection-actions.js'], browser: true },
   { name: 'Colour Names: name patterns', args: ['tests/regression/name-patterns.js'], browser: true },
