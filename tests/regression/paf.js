@@ -157,6 +157,88 @@ check('PAF: the B regions button stays hidden without a .paf', async (page) => {
     return { pass: r.shown === false && r.win === null, detail: JSON.stringify(r) };
 });
 
+// ---- test data 2: a repeat-dense chromosome, as the real Bipes contig_751_1 PoC measured it (270k blocks on one                     -
+// scaffold, 63k of them primary). 100,000 tiny overlapping blocks over one 9-kb stretch (they exceed the 6-lane cap and most become
+// sub-pixel when the whole chromosome is in view) plus two wide blocks that stay drawable at every zoom.
+let dense = null;
+function getDense() {
+    if (dense) return dense;
+    const L = 100000, rnd = mulberry(7), a = Buffer.alloc(L);
+    for (let i = 0; i < L; i++) a[i] = 'ACGT'.charCodeAt((rnd() * 4) | 0);
+    let text = '>chrD dense\n';
+    for (let i = 0; i < L; i += 60) text += a.toString('latin1').slice(i, i + 60) + '\n';
+    const fai = 'chrD\t' + L + '\t12\t60\t61\n';
+    const rows = ['wide1\t60000\t0\t9498\t+\tchrD\t100000\t80000\t89498\t9400\t9498\t60\ttp:A:P\tcs:Z::2000'];
+    // cs as dense as the real one: ~1 mismatch per 2 bp (the real PoC PAF yields ~6M in-window mismatch
+    // glyphs per whole-scaffold frame; that, not the block count alone, is what froze the page)
+    const cs = 'cs:Z:' + ':1*ac'.repeat(21);
+    for (let i = 0; i < 250000; i++) {
+        const t = 5000 + (i * 37) % 55000;   // flood 5-60 kb, ~3 blocks per 40 bp: lane overflow by construction
+        rows.push('t' + String(i).padStart(6, '0') + '\t80\t0\t35\t' + (i % 2 ? '-' : '+') + '\tchrD\t100000\t' + t + '\t' + (t + 85) + '\t30\t85\t60\ttp:A:P\t' + cs);
+    }
+    rows.push('wide2\t60000\t0\t9498\t-\tchrD\t100000\t90000\t99498\t9400\t9498\t60\ttp:A:P\tcs:Z::2000');
+    dense = { fasta: Buffer.from(text), fai: Buffer.from(fai), paf: Buffer.from(rows.join('\n') + '\n') };
+    return dense;
+}
+const denseFiles = () => { const d = getDense(); return [file('dense.fa', d.fasta), file('dense.fa.fai', d.fai), file('dense.paf', d.paf)]; };
+
+check('PAF: repeat-dense PAF zoomed out stays responsive (sub-pixel blocks skipped, visible blocks still drawn)', async (page) => {
+    const errors = await open(page, denseFiles());
+    const r = await page.evaluate(() => ({ onTarget: _readsView.paf.length, pafH: _readsView.pafH }));
+    // whole chromosome in view: a tiny block is 85 bp * cell(~0.011 px/bp) < 1 px, the wide ones ~104 px
+    await page.evaluate(() => _readsZoomTo(0, _READS_NAME_W + (_readsView.w - _READS_NAME_W) / 2));
+    await page.waitForTimeout(300);
+    // one synchronous cold draw of the PAF band at that zoom, timed: the real PoC data froze the page
+    // for >120 s at this step; the dense toy above reproduced ~5.4 s before the guard. Then the cached blit.
+    const { ms, blit } = await page.evaluate(() => {
+        const v = _readsView;
+        const X = t => _READS_NAME_W + (t - bamState.refStart) * v.cell - _readsLeft();
+        const top = _readsHeadH() - _READS_STATUS_H - v.pafH, b = bamState.refStart + (v.w - _READS_NAME_W) / v.cell;
+        v._pafLayer = null;   // cold: what a geometry change costs
+        let t0 = performance.now();
+        _readsDrawPaf(v, bamState.refStart, b, X, top);
+        const ms = performance.now() - t0;
+        t0 = performance.now();
+        _readsDrawPaf(v, bamState.refStart, b, X, top);   // same geometry again: what a streaming-read redraw costs
+        return { ms, blit: performance.now() - t0 };
+    });
+    // the wide block, outside the flood, must still be drawn: letters zoom inside wide1 (84.7 kb), probe its lane pink
+    await jump(page, 'chrD:84,700');
+    await page.evaluate(c => _readsZoomTo(c, _READS_NAME_W + (_readsView.w - _READS_NAME_W) / 2), 12);
+    await page.waitForFunction(() => typeof _genomeIdle === 'function' && _genomeIdle(), null, { timeout: 30000 });
+    await page.waitForTimeout(150);
+    const pink = await page.evaluate(() => {
+        const v = _readsView, dpr = v.dpr || 1;
+        const blk = v.paf.find(b => b.qName === 'wide1');
+        const x = Math.round(_READS_NAME_W + (84700 - bamState.refStart) * v.cell - _readsLeft());
+        const y = _readsHeadH() - _READS_STATUS_H - v.pafH + 2 + blk.lane * 14;
+        const g = v.ctx.getImageData((x - 2) * dpr, (y + 5) * dpr, 5, 3).data, out = [];
+        for (let i = 0; i < g.length; i += 4) out.push([g[i], g[i + 1], g[i + 2]]);
+        return out.slice(0, 15);
+    });
+    const pinkYes = pink.some(p => Math.abs(p[0] - 243) <= 14 && Math.abs(p[1] - 211) <= 14 && Math.abs(p[2] - 214) <= 14);
+    // and the tiny flood is still drawn where it is wide enough to see it: letters zoom inside the flood (10.5 kb),
+    // some lane must show the red mismatch glyphs (colours as in the read painter, tolerance for antialiasing)
+    await jump(page, 'chrD:10,500');
+    await page.evaluate(c => _readsZoomTo(c, _READS_NAME_W + (_readsView.w - _READS_NAME_W) / 2), 12);
+    await page.waitForFunction(() => typeof _genomeIdle === 'function' && _genomeIdle(), null, { timeout: 30000 });
+    await page.waitForTimeout(150);
+    const red = await page.evaluate(() => {
+        const v = _readsView, dpr = v.dpr || 1;
+        const top = _readsHeadH() - _READS_STATUS_H - v.pafH;
+        const x = Math.round(_READS_NAME_W + (10550 - bamState.refStart) * v.cell - _readsLeft());
+        // a column band across all lanes; at cell 12 the flood's mismatch letters sit every ~24 px, so span ~3 of them
+        const g = v.ctx.getImageData(Math.max(0, x - 36) * dpr, (top + 2) * dpr, 72, 6 * 14).data;
+        for (let i = 0; i < g.length; i += 4) {
+            const r = g[i], gr = g[i + 1], bl = g[i + 2];
+            if (r >= 170 && r > gr + 55 && r > bl + 55) return true;   // red-dominant: a mismatch letter glyph
+        }
+        return false;
+    });
+    const ok = !errors.length && r.onTarget === 250002 && r.pafH === 88 && ms < 2500 && blit < 30 && pinkYes && red;
+    return { pass: ok, detail: JSON.stringify({ ms, blit, r, pinkYes, red, errors }) };
+});
+
 // ---- the runner -------------------------------------------------------------------------------------------------------
 (async () => {
     const { server, baseUrl } = await start();

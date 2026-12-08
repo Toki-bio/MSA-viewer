@@ -12304,7 +12304,25 @@ function _readsDrawVcf(v, a, b, X, top) {
 // fade. cs and cg both run along the target's forward strand, so one walk through the ops, from tStart, draws any
 // strand without a case split.
 function _readsDrawPaf(v, a, b, X, top) {
-    const { ctx, w } = v, cell = v.cell, sl = _readsLeft(), blocks = v.paf || [];
+    // the track is a pure function of (chromosome, window, zoom, scroll, width, band, mode) - reads streaming in
+    // redraw the same geometry many times a fetch, so draw the band once per geometry into an offscreen canvas and blit it
+    const { w } = v, dpr = v.dpr || 1;
+    const key = (_genome && _genome.chrom ? _genome.chrom.name : '') + '|' + a + '|' + b + '|' + v.cell + '|' + _readsLeft() + '|' + w + '|' + top + '|' + v.pafH + '|' + _readsDisplayMode;
+    let layer = v._pafLayer;
+    if (!layer || layer.key !== key) {
+        layer = v._pafLayer = { key, canv: layer && layer.canv };
+        const off = layer.canv || (layer.canv = document.createElement('canvas'));
+        off.width = Math.max(1, Math.round((w + 8) * dpr)); off.height = Math.max(1, Math.round((v.pafH + 2) * dpr));
+        const octx = off.getContext('2d');
+        octx.setTransform(dpr, 0, 0, dpr, 0, 0); octx.translate(4, -top);
+        octx.textAlign = 'center'; octx.font = '9px monospace';
+        _readsDrawPafNow(octx, v, a, b, X, top);
+    }
+    v.ctx.drawImage(layer.canv, -4, top, w + 8, v.pafH + 2);
+}
+
+function _readsDrawPafNow(ctx, v, a, b, X, top) {
+    const { w } = v, cell = v.cell, sl = _readsLeft(), blocks = v.paf || [];
     ctx.fillStyle = '#fff'; ctx.fillRect(0, top, w, v.pafH);
     ctx.fillStyle = '#ddd'; ctx.fillRect(0, top + v.pafH - 1, w, 1);
     ctx.fillStyle = '#666'; ctx.font = '9px monospace'; ctx.textAlign = 'right';
@@ -12315,16 +12333,18 @@ function _readsDrawPaf(v, a, b, X, top) {
     for (const blk of blocks) {
         if (blk.tEnd <= a || blk.tStart >= b) continue;
         const y = top + 2 + blk.lane * _PAF_LANE, x0 = Math.max(-4, X(blk.tStart)), x1 = Math.min(w + 4, X(blk.tEnd));
-        if (x1 <= x0) continue;
+        if (x1 - x0 < 1) continue;   // sub-pixel block (dense PAFs zoomed out): nothing drawable here, skip all of its work
         const tp = blk.tags.get('tp'), sec = tp && String(tp.value) === 'S';
         const [barFill, barEdge] = blk.strand === '+' ? ['#f3d3d6', '#b0606a'] : ['#d3dbf3', '#5a6fb0'];
         ctx.globalAlpha = sec ? 0.35 : 1;
         ctx.fillStyle = barFill; ctx.fillRect(x0, y, Math.max(1, x1 - x0), 10);
         ctx.strokeStyle = barEdge; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.moveTo(x0, y + 10); ctx.lineTo(x1, y + 10); ctx.stroke();
-        // the contig's name, on white, where it does not run into the last one in this lane (the gene rows' rule)
-        const name = blk.qName + (sec ? ' (2nd)' : ''), twN = ctx.measureText(name).width, nx = x0 + 2;
-        if (nx >= (v._pafNameEnd?.[blk.lane] || 0) && nx + twN < w) {
+        // the contig's name, on white, where it does not run into the last one in this lane (the gene rows' rule);
+        // in a dense PAF a bar too short to hold its own name is a smear of overlapping unreadable text, so name >= 20 px bars
+        const name = blk.qName + (sec ? ' (2nd)' : ''), nx = x0 + 2;
+        if (x1 - x0 >= 20 && nx >= (v._pafNameEnd?.[blk.lane] || 0) && nx + ctx.measureText(name).width < w) {
+            const twN = ctx.measureText(name).width;
             ctx.fillStyle = '#fff'; ctx.fillRect(nx - 1, y, twN + 2, 11);
             ctx.font = '9px sans-serif'; ctx.textAlign = 'left';
             ctx.fillStyle = sec ? '#777' : '#1f3f63'; ctx.fillText(name, nx, y + 5.5);
@@ -12332,10 +12352,14 @@ function _readsDrawPaf(v, a, b, X, top) {
             (v._pafNameEnd || (v._pafNameEnd = []))[blk.lane] = nx + twN + 6;
         }
         ctx.globalAlpha = 1;
-        // differences: one walk through cs (or cg, which has no bases) along the target
+        // differences: one walk through cs (or cg, which has no bases) along the target; blocks too narrow to show
+        // any glyph inside them (later zooms) draw the bar only, and ops wholly left of the window are stepped over
+        if (x1 - x0 < 8) continue;
         let t = blk.tStart;
         const mis = [], ticks = [], dels = [];
         for (const o of blk.cs || blk.cigar || []) {
+            const adv = o.op === '+' || o.op === 'I' ? 0 : o.len;   // how far this op moves along the target
+            if (adv && t + adv <= a) { t += adv; continue; }        // wholly left of the window: not visible, skip
             if (o.op === ':' || o.op === '=' || o.op === 'M') {
                 if (showAll && refSeq) for (let p = Math.max(t, a, rLo); p < Math.min(t + o.len, b, rHi); p++)
                     mis.push(p, (refSeq[p - rb] || 'N').toUpperCase(), null);
