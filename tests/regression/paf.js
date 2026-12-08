@@ -129,6 +129,34 @@ check('PAF: a swapped-arguments PAF is refused with the reason, and the genome d
     return { pass: ok, detail: JSON.stringify({ ...r, errors }) };
 });
 
+check('PAF: B regions window — lists the chromosome\'s blocks, a click fits the block, follows the chromosome switch', async (page) => {
+    await open(page, genomeFiles(true));
+    const btn = await page.evaluate(() => { const b = document.getElementById('readsPafButton'); return { seen: !!b, shown: b && b.style.display !== 'none', txt: b?.textContent }; });
+    await page.click('#readsPafButton');
+    await page.waitForTimeout(30);
+    const chrA = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('#pafRegionsItems .dot-region')];
+        return { shown: document.getElementById('pafRegionsWindow').style.display !== 'none', n: rows.length,
+            summary: document.getElementById('pafRegionsSummary').textContent, third: rows[2]?.textContent.replace(/\s+/g, ' ').trim() };
+    });
+    await page.click('#pafRegionsItems .dot-region[data-i="2"]');
+    await page.waitForTimeout(50);
+    const centre = await page.evaluate(() => { const v = _readsView; return (_readsLeft() + (v.w - _READS_NAME_W) / 2) / v.cell; });
+    const active = await page.evaluate(() => { const r = document.querySelector('#pafRegionsItems .dot-region.dot-region-active'); return r ? r.dataset.i : null; });
+    await page.evaluate(n => { const s = document.getElementById('genomeChrom'); s.value = n; s.dispatchEvent(new Event('change')); }, 'chrB');
+    await page.waitForTimeout(50);
+    const chrB = await page.evaluate(() => ({ n: document.querySelectorAll('#pafRegionsItems .dot-region').length, summary: document.getElementById('pafRegionsSummary').textContent }));
+    const ok = btn.seen && btn.shown && chrA.shown && chrA.n === 3 && /B_to_A\.paf/.test(chrA.summary) && /chrA/.test(chrA.summary)
+        && Math.abs(centre - 600.5) <= 1.5 && active === '2' && chrB.n === 1 && /chrB/.test(chrB.summary);
+    return { pass: ok, detail: JSON.stringify({ btn, chrA, centre, active, chrB }) };
+});
+
+check('PAF: the B regions button stays hidden without a .paf', async (page) => {
+    await open(page, genomeFiles(false));
+    const r = await page.evaluate(() => ({ shown: document.getElementById('readsPafButton')?.style.display !== 'none', win: document.getElementById('pafRegionsWindow') }));
+    return { pass: r.shown === false && r.win === null, detail: JSON.stringify(r) };
+});
+
 // ---- the runner -------------------------------------------------------------------------------------------------------
 (async () => {
     const { server, baseUrl } = await start();

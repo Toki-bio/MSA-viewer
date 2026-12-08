@@ -12371,6 +12371,64 @@ function _pafTip(b) {
         (b.inv ? '<br>an inversion (tp:I)' : '') +
         '<br><i>click: fit this block</i>';
 }
+// The B-regions window: every block on the open chromosome as a list to walk, like the dot plot's Top Regions. A row's
+// click fits the block in the view, with its differences drawn. Kept small: no per-contig grouping, no copy buttons.
+function openPafRegionsPanel() {
+    const P = _genome && _genome.paf;
+    if (!P) { showMessage('Assembly B is not loaded: open a genome with a .paf of B aligned to it (minimap2 -cx asm5), or drop the .paf on an open genome.', 6000); return; }
+    let win = document.getElementById('pafRegionsWindow');
+    if (!win) {
+        win = document.createElement('div');
+        win.id = 'pafRegionsWindow';
+        win.className = 'var-window';
+        win.innerHTML = '<div class="win-rz" data-dir="n"></div><div class="win-rz" data-dir="s"></div><div class="win-rz" data-dir="e"></div><div class="win-rz" data-dir="w"></div>'
+            + '<div class="win-rz" data-dir="ne"></div><div class="win-rz" data-dir="nw"></div><div class="win-rz" data-dir="se"></div><div class="win-rz" data-dir="sw"></div>'
+            + '<div class="win-titlebar" id="pafRegionsTitleBar" style="--win-pad:10px;cursor:move;"><h3 style="pointer-events:none;">Assembly B blocks</h3>'
+            + '<span class="win-btns"><button type="button" id="pafRegionsMaxBtn" class="win-close win-maxbtn" title="Maximize (or double-click the title bar)">&#9633;</button>'
+            + '<button type="button" id="pafRegionsCloseBtn" class="win-close" title="Close">&times;</button></span></div>'
+            + '<div class="var-toolbar" id="pafRegionsSummary"></div>'
+            + '<div id="pafRegionsItems" style="overflow:auto;max-height:70vh;"></div>'
+            + '<div class="var-help">Each row is one aligned block of assembly B on the open chromosome: click to fit it, its differences drawn as in the track. '
+            + 'The jump box takes B places too, e.g. the contig name with a position (b1:1,000).</div>';
+        document.body.appendChild(win);
+        _initWindowFrame(win, win.querySelector('#pafRegionsTitleBar'), win.querySelector('#pafRegionsMaxBtn'), { minW: 420, minH: 160 });
+        win.querySelector('#pafRegionsCloseBtn').addEventListener('click', () => { win.style.display = 'none'; });
+    }
+    win.style.display = '';
+    _fillPafRegions();
+}
+function _pafRegionsRow(b, i) {
+    const tp = b.tags.get('tp'), sec = tp && String(tp.value) === 'S';
+    const nm = _escapeHtml(b.qName) + (sec ? ' <span style="color:#888;">(2nd)</span>' : '');
+    const loc = (s, e) => s.toLocaleString() + '-' + e.toLocaleString();
+    return `<div class="dot-region" data-i="${i}" style="padding:3px 6px;cursor:pointer;border-bottom:1px solid #eee;"
+        onmouseenter="this.style.background='#d0e4ff'" onmouseleave="this.style.background=''"
+        onclick="_pafRegionGo(${i})"
+        title="Block ${i + 1}: ${loc(b.tStart + 1, b.tEnd)} on ${bamState.refName}${b.strand === '-' ? ', B aligned from its reverse complement' : ''}. Click: fit this block.">
+        <b>#${i + 1}</b> ${nm}
+        <span style="color:#1f3f63;">${loc(b.qStart + 1, b.qEnd)}/${b.qLen.toLocaleString()}</span>${b.strand}
+        <span style="color:#888;font-size:10px;">${_escapeHtml(bamState.refName)}:${loc(b.tStart + 1, b.tEnd)} · ${(b.identity * 100).toFixed(1)}% · MAPQ ${b.mapq === 255 ? '−' : b.mapq}</span>
+      </div>`;
+}
+function _fillPafRegions() {
+    const P = _genome && _genome.paf, win = document.getElementById('pafRegionsWindow');
+    if (!P || !win || win.style.display === 'none') return;
+    const blocks = P.byFai.get(bamState.refName) || [], CAP = 2000;
+    document.getElementById('pafRegionsSummary').textContent = `${blocks.length.toLocaleString()} block${blocks.length === 1 ? '' : 's'} of ${P.file} on ${bamState.refName}`
+        + (P.skipped.length ? ` (${P.skipped.length.toLocaleString()} malformed line${P.skipped.length === 1 ? '' : 's'} skipped)` : '');
+    const items = document.getElementById('pafRegionsItems');
+    items.innerHTML = blocks.slice(0, CAP).map(_pafRegionsRow).join('')
+        + (blocks.length > CAP ? `<div style="padding:4px 6px;color:#888;">and ${(blocks.length - CAP).toLocaleString()} more (the file's rows, beyond the list cap)</div>` : '')
+        + (blocks.length ? '' : '<div style="padding:4px 6px;color:#888;">Assembly B has no block on this chromosome.</div>');
+    win.style.width = win.style.width || '560px';
+}
+function _pafRegionGo(i) {
+    const b = ((_genome && _genome.paf ? _genome.paf.byFai.get(bamState.refName) : null) || [])[i];
+    if (!b) return;
+    _readsFit(b.tStart, b.tEnd - 1);
+    const win = document.getElementById('pafRegionsWindow');
+    if (win) { win.querySelectorAll('.dot-region.dot-region-active').forEach(x => x.classList.remove('dot-region-active')); const row = win.querySelector(`.dot-region[data-i="${i}"]`); if (row) row.classList.add('dot-region-active'); }
+}
 function _readsDefaultStatus() {
     const { reads, nTracks = 0 } = bamState;
     const f = _readsFilter, on = [];

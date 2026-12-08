@@ -123,6 +123,7 @@ async function _genomeLoadPafDropped(file) {
     if (p.error) { showMessage(p.error, 12000); return; }
     g.paf = p;
     _genomeShow(g.chrom.name);
+    _genomeUi(true);   // the B regions button appears only now that a PAF is loaded
     const n = p.blocks.length, on = [...p.byFai.keys()].length;
     showMessage(`${p.file}: ${n.toLocaleString()} block${n === 1 ? '' : 's'} of assembly B on ${on.toLocaleString()} of ${g.fai.length.toLocaleString()} sequences${p.skipped.length ? `, ${p.skipped.length.toLocaleString()} line${p.skipped.length === 1 ? '' : 's'} skipped (malformed)` : ''}. The toolbar's jump box takes B places now: b1:1,000.`, 7000);
 }
@@ -181,6 +182,16 @@ function _genomeUi(on) {
         group.appendChild(close);
     }
     sel.style.display = close.style.display = on ? '' : 'none';
+    let prb = document.getElementById('readsPafButton');
+    if (!prb) {
+        prb = document.createElement('button');
+        prb.id = 'readsPafButton'; prb.type = 'button'; prb.textContent = 'B regions';
+        prb.title = 'Every aligned block of assembly B on this chromosome, from the .paf opened with the genome (minimap2 of B against this reference). Click a row to go to a block; the jump box takes B places too.';
+        prb.style.cssText = close.style.cssText;
+        prb.addEventListener('click', openPafRegionsPanel);
+        close.parentNode.insertBefore(prb, close);
+    }
+    prb.style.display = on && _genome && _genome.paf ? '' : 'none';
     if (on) {
         sel.innerHTML = '';
         for (const e of _genome.fai) { const o = document.createElement('option'); o.value = e.name; o.textContent = e.name; sel.appendChild(o); }
@@ -232,6 +243,7 @@ function _genomeShow(name) {
         _readsSetLeft(refId < 0 ? 0 : GenomeWindow.firstRead(g.index, refId) * v.cell);
         _readsDraw();
     }
+    _fillPafRegions();   // the B regions window, when open, follows the chromosome
 }
 
 function _genomeRender() {
