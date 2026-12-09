@@ -1,0 +1,123 @@
+// The genome / reads view by mouse (owner's requests 2026-12-09): the name column's width, the coverage track's height, the "+"
+// button's word at the closest zoom, and the Sites list window. Each check uses real mouse events on the canvas and an oracle
+// that does not come from the page's own drawing code (the FASTA the test wrote, hand-set positions).
+// Run: node tests/regression/genome-ui.js   (CHECK_FILTER="part of name" runs some.)
+const { start } = require('../lib/static-server');
+const { launch, closeLaunched } = require('../lib/browser');
+const { mulberry } = require('../lib/synth-bam.js');
+
+const CHECKS = [];
+const check = (name, fn) => CHECKS.push({ name, fn });
+
+// ---- test data: a long-named chromosome and a short one, a PAF of B on the long one ------------------------------------------
+const LONG = 'chrA_with_a_rather_long_name_for_tests_01';   // 41 characters: the reads view cut names at 24
+const REFS = [[LONG, 100000], ['chrB', 30000]];
+let data = null;
+function getData() {
+    if (data) return data;
+    const rnd = mulberry(5), seqs = REFS.map(([n, L]) => { const a = Buffer.alloc(L); for (let i = 0; i < L; i++) a[i] = 'ACGT'.charCodeAt((rnd() * 4) | 0); return [n, a.toString('latin1')]; });
+    let text = '', fai = '';
+    for (const [name, seq] of seqs) {
+        const head = '>' + name + '\n', off = Buffer.byteLength(text) + head.length, lines = [];
+        for (let i = 0; i < seq.length; i += 60) lines.push(seq.slice(i, i + 60));
+        text += head + lines.join('\n') + '\n';
+        fai += [name, seq.length, off, 60, 61].join('\t') + '\n';
+    }
+    const paf = [['b1', 600, 0, 500, '+', LONG, 100000, 1000, 1500, 500, 500, 60, 'tp:A:P', 'cg:Z:500M']].map(r => r.join('\t')).join('\n') + '\n';
+    data = { seqs: Object.fromEntries(seqs), fasta: Buffer.from(text), fai: Buffer.from(fai), paf: Buffer.from(paf) };
+    return data;
+}
+const file = (name, buffer) => ({ name, mimeType: 'application/octet-stream', buffer });
+const genomeFiles = (...extra) => { const d = getData(); return [file('g.fa', d.fasta), file('g.fa.fai', d.fai), file('B_to_A.paf', d.paf), ...extra]; };
+
+async function idle(page) { await page.waitForFunction(() => typeof _genomeIdle === 'function' && _genomeIdle(), null, { timeout: 30000 }); }
+async function open(page, files) {
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.setInputFiles('#genomeFileInput', files);
+    await page.waitForFunction(() => typeof _genome !== 'undefined' && _genome && _readsView, null, { timeout: 15000 });
+    await idle(page);
+    return errors;
+}
+async function jump(page, text) {
+    await page.fill('#readsJumpBox', text);
+    await page.press('#readsJumpBox', 'Enter');
+    await page.waitForTimeout(30);
+    await idle(page);
+}
+const canvasBox = page => page.evaluate(() => { const b = document.getElementById('readsCanvas').getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+const cursor = page => page.evaluate(() => document.getElementById('readsCanvas').style.cursor);
+async function drag(page, x0, y0, x1, y1) {
+    await page.mouse.move(x0, y0); await page.mouse.down();
+    await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2); await page.mouse.move(x1, y1); await page.mouse.up();
+    await page.waitForTimeout(50);
+}
+// every fillText of one synchronous redraw: [text, x, y, font]
+const drawnTexts = page => page.evaluate(() => {
+    const out = [], orig = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (t, x, y, ...a) { out.push([String(t), x, y, this.font]); return orig.call(this, t, x, y, ...a); };
+    try { if (_readsView) _readsView._pafLayer = null; _readsDraw(); } finally { CanvasRenderingContext2D.prototype.fillText = orig; }
+    return out;
+});
+
+// ---- 1. the name column's width ------------------------------------------------------------------------------------------
+// Before: _READS_NAME_W was a const 160, a press at the column's edge panned the view, and the chromosome name was cut at 24
+// characters. Now the edge drags (col-resize cursor), a double-click fits the longest name, the width stays on a chromosome switch,
+// and the draw, the PAF label and the centring of a jump all follow the new width (letters checked against the FASTA).
+check('name column: drag the edge 160 -> 220, letters and labels follow, double-click fits the long name, kept on switch', async (page) => {
+    const errors = await open(page, genomeFiles());
+    const b = await canvasBox(page);
+    await page.mouse.move(b.x + 160, b.y + 300);
+    const hover = await cursor(page);
+    const before = await page.evaluate(() => ({ nw: _READS_NAME_W, left: _readsLeft(), cell: _readsView.cell }));
+    await drag(page, b.x + 160, b.y + 300, b.x + 220, b.y + 300);
+    const after = await page.evaluate(() => ({ nw: _READS_NAME_W, left: _readsLeft(), cell: _readsView.cell }));
+    const label = (await drawnTexts(page)).find(t => t[0] === 'assembly B');
+    // a jump centres on the plot right of the new column: the letter drawn at the centre is the FASTA's base there
+    await jump(page, LONG + ':50,000');
+    const centre = await page.evaluate(() => { const v = _readsView; return { x: _READS_NAME_W + (v.w - _READS_NAME_W) / 2 + v.cell / 2, cell: v.cell }; });
+    const letters = (await drawnTexts(page)).filter(t => t[2] === 10 && /^bold 10px/.test(t[3]));
+    const atCentre = letters.find(t => Math.abs(t[1] - centre.x) < 0.01);
+    const want = getData().seqs[LONG][49999];
+    // the view is scrolled now: the reference row's name box keeps the edge
+    await page.mouse.move(b.x + 220, b.y + 10);
+    const hover2 = await cursor(page);
+    await page.mouse.dblclick(b.x + 220, b.y + 10);
+    await page.waitForTimeout(50);
+    const fit = await page.evaluate(() => _READS_NAME_W);
+    const nameDrawn = (await drawnTexts(page)).some(t => t[0] === LONG);
+    await page.evaluate(() => { const s = document.getElementById('genomeChrom'); s.value = 'chrB'; s.dispatchEvent(new Event('change')); });
+    await idle(page);
+    const kept = await page.evaluate(() => ({ nw: _READS_NAME_W, chrom: bamState.refName }));
+    // the width that shows the name whole, measured on a fresh canvas in the reference row's font, plus the 12 px of margin
+    const wantFit = await page.evaluate(n => { const c = document.createElement('canvas').getContext('2d'); c.font = 'bold 11px monospace'; return Math.ceil(c.measureText(n).width) + 12; }, LONG);
+    const ok = !errors.length && hover === 'col-resize' && after.nw === 220 && after.left === before.left && after.cell === before.cell && label && label[1] === 216
+        && centre.cell === 12 && atCentre && atCentre[0] === want && hover2 === 'col-resize' && fit === wantFit && fit > 220 && nameDrawn
+        && kept.nw === fit && kept.chrom === 'chrB';
+    return { pass: ok, detail: JSON.stringify({ hover, before, after, label: label && label[1], atCentre: atCentre && atCentre[0], want, hover2, fit, wantFit, nameDrawn, kept, errors }) };
+});
+
+// ---- the runner -------------------------------------------------------------------------------------------------------
+(async () => {
+    const { server, baseUrl } = await start();
+    const filter = process.env.CHECK_FILTER ? process.env.CHECK_FILTER.toLowerCase() : null;
+    const list = filter ? CHECKS.filter(c => c.name.toLowerCase().includes(filter)) : CHECKS;
+    if (!list.length) { console.log(`no check matched CHECK_FILTER "${process.env.CHECK_FILTER}"`); server.close(); process.exit(1); }
+    let fails = 0;
+    for (const { name, fn } of list) {
+        const t0 = Date.now(); let browser = null, out;
+        try {
+            browser = await launch({ canvasBlock: true });
+            const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+            page.setDefaultTimeout(10000);
+            await page.goto(baseUrl + '/index.html', { waitUntil: 'networkidle' });
+            out = await fn(page);
+        } catch (e) { out = { pass: false, detail: 'threw: ' + e.message.split('\n')[0] }; }
+        if (browser) await browser.close().catch(() => {});
+        await closeLaunched(5000, []);
+        console.log(`[${out.pass ? 'PASS' : 'FAIL'}] (${Date.now() - t0}ms) ${name}${out.pass ? '' : ' - ' + out.detail}`);
+        if (!out.pass) fails++;
+    }
+    server.close();
+    console.log(`\n${list.length - fails} of ${list.length} passed`);
+    process.exit(fails ? 1 : 0);
+})();

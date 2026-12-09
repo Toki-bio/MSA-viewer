@@ -12008,7 +12008,12 @@ function addSampleRowFromReads() {
 // The Reads view is one canvas that holds the window's size, over a spacer as large as the whole pile: native scrolling
 // moves the spacer and each frame draws only the bases and tracks on screen. It was one SVG of the whole reference,
 // with a node per read, cap, mismatch and base: 1 Mb at 30x took 90 s and 4.6 million nodes, a frame up to 1.6 s.
-const _READS_CELL = 12, _READS_NAME_W = 160, _READS_TRACK_H = 16, _READS_REF_H = 22, _READS_SCALE_H = 14, _READS_STATUS_H = 21;
+const _READS_CELL = 12, _READS_TRACK_H = 16, _READS_REF_H = 22, _READS_SCALE_H = 14, _READS_STATUS_H = 21;
+// The name column's width (owner's request 2026-12-09): dragged at its right edge (a col-resize cursor), a double-click there fits
+// the longest name in it. It was a fixed 160 px, so a long chromosome name was cut at 24 characters. Kept while the genome view
+// is open (_genomeClose sets it back); every place that reads it (draw, hit tests, zoom, _readsFit, centring) follows it.
+const _READS_NAME_W_DEFAULT = 160, _READS_NAME_W_MIN = 60, _READS_NAME_W_MAX = 600;
+let _READS_NAME_W = _READS_NAME_W_DEFAULT;
 // Compact: rows of 4 px (the reads as bars and ticks), for a deep place. The gene row is there only with genes on this row.
 const _READS_COMPACT_H = 4, _READS_GENE_LANE = 14, _READS_GENE_LANES = 3;
 let _readsCompact = false;
@@ -12067,6 +12072,45 @@ function _readsCentre(p) {
     if (!v) return;
     _readsSetLeft(_READS_NAME_W + (p - bamState.refStart) * v.cell - (_READS_NAME_W + (v.w - _READS_NAME_W) / 2));
     _readsDraw();
+}
+// A new name column width. The scroll place stays, so the boundary moves with the mouse and the bases at the left of the
+// screen stay; a view of the whole chromosome stays whole.
+function _readsSetNameW(px) {
+    const v = _readsView;
+    const max = v ? Math.max(_READS_NAME_W_MIN, Math.min(_READS_NAME_W_MAX, v.w - 120)) : _READS_NAME_W_MAX;
+    const nw = Math.round(Math.max(_READS_NAME_W_MIN, Math.min(max, px)));
+    if (nw === _READS_NAME_W) return;
+    const whole = v && v.cell <= _readsMinCell(v) + 1e-9, left = v ? _readsLeft() : 0;
+    _READS_NAME_W = nw;
+    if (!v) return;
+    v.cell = whole ? _readsMinCell(v) : Math.max(v.cell, _readsMinCell(v));
+    _readsSizeSpacer(v);
+    _readsSetLeft(left);
+    _readsDraw();
+}
+// The width that shows every name of the column whole: the chromosome, the track labels, the VCF's samples
+function _readsNameFit() {
+    const v = _readsView;
+    if (!v) return _READS_NAME_W;
+    const ctx = v.ctx;
+    let w = 0;
+    const m = (font, t) => { ctx.font = font; w = Math.max(w, ctx.measureText(String(t)).width); };
+    ctx.save();
+    m('bold 11px monospace', bamState.refName);
+    m('10px monospace', 'coverage');
+    if (v.geneH) m('10px monospace', 'genes');
+    if (v.vcfH && bamState.vcf) { m('9px monospace', 'variants'); for (const s of bamState.vcf.samples.slice(0, _READS_VCF_SAMPLES)) m('9px monospace', s); }
+    if (v.pafH) m('9px monospace', 'assembly B');
+    ctx.restore();
+    return Math.ceil(w) + 12;
+}
+// text cut with an ellipsis to fit maxW px in the context's font (names were cut at a fixed number of characters)
+function _readsClipText(ctx, text, maxW) {
+    text = String(text);
+    if (ctx.measureText(text).width <= maxW) return text;
+    let lo = 0, hi = text.length;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ctx.measureText(text.slice(0, mid) + '…').width <= maxW) lo = mid; else hi = mid - 1; }
+    return text.slice(0, lo) + '…';
 }
 // What the jump box takes, as 0-based inclusive { from, to } or { error }: a position or range as on the ruler, the same
 // after a name (the reads file's name counts in the file's coordinates, so on a region row chrJ:1,500 is ruler 500), or
@@ -12283,7 +12327,7 @@ function _readsDrawVcf(v, a, b, X, top) {
     ctx.fillStyle = '#ddd'; ctx.fillRect(0, top + v.vcfH - 1, w, 1);
     ctx.fillStyle = '#666'; ctx.font = '9px monospace'; ctx.textAlign = 'right';
     ctx.fillText('variants', _READS_NAME_W - 4 - sl, top + _READS_VCF_SITE_H / 2);
-    for (let i = 0; i < nS; i++) ctx.fillText(vcf.samples[i].slice(0, 18), _READS_NAME_W - 4 - sl, top + _READS_VCF_SITE_H + i * _READS_VCF_GT_H + 3);
+    for (let i = 0; i < nS; i++) ctx.fillText(_readsClipText(ctx, vcf.samples[i], _READS_NAME_W - 8), _READS_NAME_W - 4 - sl,top + _READS_VCF_SITE_H + i * _READS_VCF_GT_H + 3);
     ctx.textAlign = 'center';
     for (let i = _readsVcfFirst(vcf.sites, a); i < vcf.sites.length && vcf.sites[i].pos < b; i++) {
         const s = vcf.sites[i], x = X(s.pos);
@@ -12307,7 +12351,7 @@ function _readsDrawPaf(v, a, b, X, top) {
     // the track is a pure function of (chromosome, window, zoom, scroll, width, band, mode) - reads streaming in
     // redraw the same geometry many times a fetch, so draw the band once per geometry into an offscreen canvas and blit it
     const { w } = v, dpr = v.dpr || 1;
-    const key = (_genome && _genome.chrom ? _genome.chrom.name : '') + '|' + a + '|' + b + '|' + v.cell + '|' + _readsLeft() + '|' + w + '|' + top + '|' + v.pafH + '|' + _readsDisplayMode;
+    const key = (_genome && _genome.chrom ? _genome.chrom.name : '') + '|' + a + '|' + b + '|' + v.cell + '|' + _readsLeft() + '|' + w + '|' + top + '|' + v.pafH + '|' + _readsDisplayMode + '|' + _READS_NAME_W;
     let layer = v._pafLayer;
     if (!layer || layer.key !== key) {
         layer = v._pafLayer = { key, canv: layer && layer.canv };
@@ -13006,11 +13050,28 @@ function _readsWireMouse(v) {
         return read ? { p, read } : null;
     };
     const at = e => ({ getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX + 1, top: e.clientY, bottom: e.clientY + 1, width: 1, height: 1 }) });
+    // The name column's right edge, within 4 px: on the reference row its box stays put; below, the column scrolls with the view
+    const nameEdge = e => {
+        const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, edge = _READS_NAME_W - _readsLeft();
+        return (y >= 0 && y < _READS_REF_H && Math.abs(x - _READS_NAME_W) <= 4) || (edge > 4 && Math.abs(x - edge) <= 4);
+    };
     let shown = null, drag = null, moved = false;
     // Drag moves the view, as in IGV; a press that does not move stays a click
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0) return;
-        drag = { x: e.clientX, y: e.clientY, left: _readsLeft(), top: alignmentContainer.scrollTop };
+        const resize = nameEdge(e) ? { w0: _READS_NAME_W, x0: e.clientX } : null;
+        if (resize) {
+            // the name column's width; no pan, and the release is not a click
+            e.preventDefault();
+            drag = { resize: true }; moved = false;
+            hideTooltip();
+            const onMove = ev => { moved = true; canvas.style.cursor = 'col-resize'; _readsSetNameW(resize.w0 + ev.clientX - resize.x0); };
+            const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); drag = null; canvas.style.cursor = ''; };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+            return;
+        }
+        drag ={ x: e.clientX, y: e.clientY, left: _readsLeft(), top: alignmentContainer.scrollTop };
         moved = false;
         const onMove = ev => {
             if (!moved && Math.abs(ev.clientX - drag.x) + Math.abs(ev.clientY - drag.y) < 4) return;
@@ -13025,11 +13086,17 @@ function _readsWireMouse(v) {
         window.addEventListener('mouseup', onUp);
     });
     canvas.addEventListener('dblclick', e => {
+        if (nameEdge(e)) { _readsSetNameW(_readsNameFit()); return; }
         const x = e.clientX - canvas.getBoundingClientRect().left;
         if (x >= _READS_NAME_W) _readsZoomBy(2, x);
     });
     canvas.addEventListener('mousemove', e => {
         if (drag) return;
+        if (nameEdge(e)) {
+            canvas.style.cursor = 'col-resize';
+            if (shown !== 'name-edge') { shown = 'name-edge'; hideTooltip(); }
+            return;
+        }
         const h = hit(e), key = h ? (h.read || h.gene || h.site || h.pafBlock || 'c' + h.p) : null;
         canvas.style.cursor = h ? 'pointer' : '';
         if (key === shown) return;
@@ -13053,6 +13120,7 @@ function _readsWireMouse(v) {
     }, { passive: false });
     canvas.addEventListener('click', e => {
         if (moved) { moved = false; return; }
+        if (nameEdge(e)) return;   // a press on the name column's edge is for its width
         const h = hit(e);
         if (!h) return;
         if (h.site) { readsGoTo(h.site.pos, { sort: true }); if (_readsView && _readsView.cell < _READS_CELL) { _readsView.cell = _READS_CELL; _readsSizeSpacer(_readsView); _readsCentre(h.site.pos); } return; }
@@ -13145,9 +13213,7 @@ function _readsDraw() {
     // the name stays as the reference scrolls under it
     ctx.fillStyle = '#fafafa'; ctx.fillRect(0, 0, NAME_W, _READS_REF_H - 2);
     ctx.fillStyle = '#000'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'right';
-    let name = String(bamState.refName);
-    if (name.length > 24) name = name.slice(0, 23) + '…';
-    ctx.fillText(name, NAME_W - 4, (_READS_REF_H - 2) / 2);
+    ctx.fillText(_readsClipText(ctx, bamState.refName, NAME_W - 8), NAME_W - 4, (_READS_REF_H - 2) / 2);
     ctx.textAlign = 'center';
 
     // -- Scale: a number every 10 bases --
