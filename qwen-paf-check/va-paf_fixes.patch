@@ -1,0 +1,28 @@
+diff --git a/genome-view.js b/genome-view.js
+index 230c3c9..749da61 100644
+--- a/genome-view.js
++++ b/genome-view.js
+@@ -160,8 +160,10 @@ function _pafJump(text) {
+     if (!a.hit) { showMessage(`${name}:${(from + 1).toLocaleString()} is in no aligned block of ${name}: it lies outside what the PAF aligns to the reference.`, 8000); return true; }
+     const fai = P.faiOf.get(a.tName);
+     if (fai && fai !== g.chrom.name) _genomeShow(fai);
+-    if (b.hit && b.tName === a.tName && m[2] != null) _readsFit(a.tPos, b.tPos);
++    // a reverse-strand block maps a B range onto A backwards (from > to): fit the range in A order
++    if (b.hit && b.tName === a.tName && m[2] != null) _readsFit(Math.min(a.tPos, b.tPos), Math.max(a.tPos, b.tPos));
+     else readsGoTo(a.tPos, { sort: false });
++    if (a.approx || (b.hit && b.approx)) showMessage(`${name}: this block of the .paf has no cs/cg tag, so the place is placed linearly inside the block and may be off by up to a few kb. Make the PAF with minimap2 -c --cs.`, 8000);
+     return true;
+ }
+ 
+diff --git a/script.js b/script.js
+index f16cba4..fd280b6 100644
+--- a/script.js
++++ b/script.js
+@@ -12323,6 +12323,7 @@ function _readsDrawPaf(v, a, b, X, top) {
+ 
+ function _readsDrawPafNow(ctx, v, a, b, X, top) {
+     const { w } = v, cell = v.cell, sl = _readsLeft(), blocks = v.paf || [];
++    v._pafNameEnd = [];   // where the last name ended in each lane: per draw, or names vanish after the first draw
+     ctx.fillStyle = '#fff'; ctx.fillRect(0, top, w, v.pafH);
+     ctx.fillStyle = '#ddd'; ctx.fillRect(0, top + v.pafH - 1, w, 1);
+     ctx.fillStyle = '#666'; ctx.font = '9px monospace'; ctx.textAlign = 'right';
