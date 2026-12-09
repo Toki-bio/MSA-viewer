@@ -11897,7 +11897,11 @@ function ensureSampleRowButton() {
         zoom.appendChild(b);
     };
     zb('readsZoomOut', '\u2212', 'Zoom out (or Ctrl+wheel over the reads)', () => _readsZoomBy(1 / _READS_ZOOM_STEP));
-    zb('readsZoomIn', '+', 'Zoom in (or Ctrl+wheel over the reads)', () => _readsZoomBy(_READS_ZOOM_STEP));
+    // at the closest zoom (after a jump, for one) "+" did nothing and said nothing (owner's report 2026-12-09)
+    zb('readsZoomIn', '+', 'Zoom in (or Ctrl+wheel over the reads)', () => {
+        if (_readsView && _readsView.cell >= _READS_CELL) { showMessage(`This is the closest zoom: one base is ${_READS_CELL} px wide.`, 3000); return; }
+        _readsZoomBy(_READS_ZOOM_STEP);
+    });
     const zs = document.createElement('span');
     zs.id = 'readsZoomSpan';
     zs.title = 'Length of reference on screen';

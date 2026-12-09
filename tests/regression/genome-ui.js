@@ -127,6 +127,27 @@ check('coverage height: drag the lower edge 34 -> 94, the B block below is still
     return { pass: ok, detail: JSON.stringify({ hover, head0, grown, at, fitted, clamped, reset, errors }) };
 });
 
+// ---- 3. "+" at the closest zoom says so -----------------------------------------------------------------------------------
+// Before: after a jump the view is at 12 px per base, and "+" silently did nothing. Now it says it is the closest zoom; one step
+// further out, "+" zooms in again (and says nothing).
+check('zoom: "+" at the closest zoom (after a jump) says so; one step out, "+" zooms in again', async (page) => {
+    const errors = await open(page, genomeFiles());
+    await jump(page, LONG + ':50,000');
+    const msg = () => page.evaluate(() => { const s = document.getElementById('statusMessage'); return s && s.style.display !== 'none' ? s.textContent : ''; });
+    await page.evaluate(() => { const s = document.getElementById('statusMessage'); if (s) { s.style.display = 'none'; s.textContent = ''; } });
+    const cell0 = await page.evaluate(() => _readsView.cell);
+    await page.click('#readsZoomIn');
+    await page.waitForTimeout(50);
+    const said = await msg(), cell1 = await page.evaluate(() => _readsView.cell);
+    await page.click('#readsZoomOut');
+    await page.evaluate(() => { const s = document.getElementById('statusMessage'); if (s) { s.style.display = 'none'; s.textContent = ''; } });
+    await page.click('#readsZoomIn');
+    await page.waitForTimeout(50);
+    const said2 = await msg(), cell2 = await page.evaluate(() => _readsView.cell);
+    const ok = !errors.length && cell0 === 12 && cell1 === 12 && /closest zoom/.test(said) && !/closest zoom/.test(said2) && Math.abs(cell2 - 12) < 1e-9;
+    return { pass: ok, detail: JSON.stringify({ cell0, cell1, said, said2, cell2, errors }) };
+});
+
 // ---- the runner -------------------------------------------------------------------------------------------------------
 (async () => {
     const { server, baseUrl } = await start();

@@ -1,9 +1,9 @@
 # PROGRESS: genome / reads view UI (branch feat/genome-ui, from main 87da577)
 
 STATE
-- done: 1 name column width, 2 coverage height
-- in progress: 3 "+" message
-- next: 4 Sites list
+- done: 1 name column width, 2 coverage height, 3 "+" message
+- in progress: 4 Sites list
+- next: final test runs, report
 
 Checks live in tests/regression/genome-ui.js (one suite, registered in tests/run-all.js). Run one with
 `NODE_PATH=C:\work\MSA-viewer\node_modules CHECK_FILTER="..." node tests/regression/genome-ui.js`.
@@ -39,3 +39,14 @@ Done. Check `coverage height: drag the lower edge 34 -> 94, ...`.
 - FAIL on 87da577: `[FAIL] coverage height: ... - {"hover":"","head0":109,"grown":{"cov":34,"head":109},"at":{"x":461.5,"y":77},"fitted":{"left":1000,"right":1500},"clamped":34,"reset":34,"errors":[]}`
 - PASS on the branch: `[PASS] (2639ms) coverage height: drag the lower edge 34 -> 94, the B block below is still hit, clamps at 20, double-click resets 34`
 - also passing: paf.js 10 of 10, cache-bust.
+
+## 3. "+" at the closest zoom says so
+
+Think: the "+" button (script.js, zb('readsZoomIn')) calls _readsZoomBy, which clamps at _READS_CELL (12) and redraws the same
+view. readsGoTo (a jump to a position) sets the cell to 12. Fix: in the button's handler, at cell >= 12 call showMessage instead
+(Ctrl+wheel and double-click left as they were). Test: jump, clear #statusMessage, "+" -> message, cell stays 12; "-" then "+"
+-> back to 12 with no message.
+
+Done. Check `zoom: "+" at the closest zoom ...`.
+- FAIL on 87da577: `[FAIL] zoom: "+" at the closest zoom (after a jump) says so; ... - {"cell0":12,"cell1":12,"said":"","said2":"","cell2":12,"errors":[]}`
+- PASS on the branch: `[PASS] (2555ms) zoom: "+" at the closest zoom (after a jump) says so; one step out, "+" zooms in again`
