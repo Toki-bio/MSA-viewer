@@ -77,6 +77,7 @@ function _genomeClose() {
     _readsDispose();
     _genome = null;
     _READS_NAME_W = _READS_NAME_W_DEFAULT;   // the widths set by mouse last while the genome is open
+    _COV_H = _COV_H_DEFAULT;
     bamState = _genomeEmptyBam();
     document.body.classList.remove('genome-mode');
     _genomeUi(false);

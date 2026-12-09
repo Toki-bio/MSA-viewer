@@ -96,6 +96,37 @@ check('name column: drag the edge 160 -> 220, letters and labels follow, double-
     return { pass: ok, detail: JSON.stringify({ hover, before, after, label: label && label[1], atCentre: atCentre && atCentre[0], want, hover2, fit, wantFit, nameDrawn, kept, errors }) };
 });
 
+// ---- 2. the coverage track's height ----------------------------------------------------------------------------------------
+// Before: _COV_H was a const 34 and a press on the track's lower edge panned the view. Now the edge drags (row-resize cursor),
+// 20-200 px, a double-click resets 34, and the head and the hit tests below it follow: a click on assembly B's block at its new
+// place fits the block, whose span (chrA 1000-1500) is from the hand-written PAF above.
+check('coverage height: drag the lower edge 34 -> 94, the B block below is still hit, clamps at 20, double-click resets 34', async (page) => {
+    const errors = await open(page, genomeFiles());
+    await jump(page, LONG + ':1-5,000');   // the B block (1000-1500) on screen
+    const b = await canvasBox(page), x = b.x + 700, edge0 = b.y + 22 + 14 + 34;
+    await page.mouse.move(x, edge0);
+    const hover = await cursor(page);
+    const head0 = await page.evaluate(() => _readsHeadH());
+    await drag(page, x, edge0, x, edge0 + 60);
+    const grown = await page.evaluate(() => ({ cov: _COV_H, head: _readsHeadH() }));
+    // the B block's lane at its new place: below the coverage, genes and variants (none here)
+    const at = await page.evaluate(() => {
+        const v = _readsView, X = t => _READS_NAME_W + (t - bamState.refStart) * v.cell - _readsLeft();
+        return { x: X(1250), y: _READS_REF_H + _READS_SCALE_H + _COV_H + v.geneH + v.vcfH + 2 + 5 };
+    });
+    await page.mouse.click(b.x + at.x, b.y + at.y);
+    await page.waitForTimeout(50);
+    const fitted = await page.evaluate(() => { const v = _readsView, l = _readsLeft() / v.cell + bamState.refStart; return { left: l, right: l + (v.w - _READS_NAME_W) / v.cell }; });
+    await drag(page, x, b.y + 22 + 14 + grown.cov, x, b.y + 22 + 14 + grown.cov - 200);
+    const clamped = await page.evaluate(() => _COV_H);
+    await page.mouse.dblclick(x, b.y + 22 + 14 + clamped);
+    await page.waitForTimeout(50);
+    const reset = await page.evaluate(() => _COV_H);
+    const ok = !errors.length && hover === 'row-resize' && grown.cov === 94 && grown.head === head0 + 60
+        && Math.abs(fitted.left - 1000) <= 2 && Math.abs(fitted.right - 1500) <= 2 && clamped === 20 && reset === 34;
+    return { pass: ok, detail: JSON.stringify({ hover, head0, grown, at, fitted, clamped, reset, errors }) };
+});
+
 // ---- the runner -------------------------------------------------------------------------------------------------------
 (async () => {
     const { server, baseUrl } = await start();

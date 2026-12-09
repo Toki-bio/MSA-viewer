@@ -13055,6 +13055,11 @@ function _readsWireMouse(v) {
         const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, edge = _READS_NAME_W - _readsLeft();
         return (y >= 0 && y < _READS_REF_H && Math.abs(x - _READS_NAME_W) <= 4) || (edge > 4 && Math.abs(x - edge) <= 4);
     };
+    // The coverage track's lower edge, within 3 px, across the whole width
+    const covEdge = e => {
+        const b = canvas.getBoundingClientRect(), y = e.clientY - b.top, x = e.clientX - b.left;
+        return x >= 0 && x <= b.width && Math.abs(y - (_READS_REF_H + _READS_SCALE_H + _COV_H)) <= 3;
+    };
     let shown = null, drag = null, moved = false;
     // Drag moves the view, as in IGV; a press that does not move stays a click
     canvas.addEventListener('mousedown', e => {
@@ -13071,7 +13076,19 @@ function _readsWireMouse(v) {
             window.addEventListener('mouseup', onUp);
             return;
         }
-        drag ={ x: e.clientX, y: e.clientY, left: _readsLeft(), top: alignmentContainer.scrollTop };
+        if (covEdge(e)) {
+            // the coverage track's height; no pan, and the release is not a click
+            e.preventDefault();
+            const h0 = _COV_H, y0 = e.clientY;
+            drag = { resize: true }; moved = false;
+            hideTooltip();
+            const onMove = ev => { moved = true; canvas.style.cursor = 'row-resize'; _readsSetCovH(h0 + ev.clientY - y0); };
+            const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); drag = null; canvas.style.cursor = ''; };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+            return;
+        }
+        drag = { x: e.clientX, y: e.clientY, left: _readsLeft(), top: alignmentContainer.scrollTop };
         moved = false;
         const onMove = ev => {
             if (!moved && Math.abs(ev.clientX - drag.x) + Math.abs(ev.clientY - drag.y) < 4) return;
@@ -13087,6 +13104,7 @@ function _readsWireMouse(v) {
     });
     canvas.addEventListener('dblclick', e => {
         if (nameEdge(e)) { _readsSetNameW(_readsNameFit()); return; }
+        if (covEdge(e)) { _readsSetCovH(_COV_H_DEFAULT); return; }
         const x = e.clientX - canvas.getBoundingClientRect().left;
         if (x >= _READS_NAME_W) _readsZoomBy(2, x);
     });
@@ -13095,6 +13113,11 @@ function _readsWireMouse(v) {
         if (nameEdge(e)) {
             canvas.style.cursor = 'col-resize';
             if (shown !== 'name-edge') { shown = 'name-edge'; hideTooltip(); }
+            return;
+        }
+        if (covEdge(e)) {
+            canvas.style.cursor = 'row-resize';
+            if (shown !== 'cov-edge') { shown = 'cov-edge'; hideTooltip(); }
             return;
         }
         const h = hit(e), key = h ? (h.read || h.gene || h.site || h.pafBlock || 'c' + h.p) : null;
@@ -13120,7 +13143,7 @@ function _readsWireMouse(v) {
     }, { passive: false });
     canvas.addEventListener('click', e => {
         if (moved) { moved = false; return; }
-        if (nameEdge(e)) return;   // a press on the name column's edge is for its width
+        if (nameEdge(e) || covEdge(e)) return;   // a press on the name column's or the coverage track's edge is for its size
         const h = hit(e);
         if (!h) return;
         if (h.site) { readsGoTo(h.site.pos, { sort: true }); if (_readsView && _readsView.cell < _READS_CELL) { _readsView.cell = _READS_CELL; _readsSizeSpacer(_readsView); _readsCentre(h.site.pos); } return; }
@@ -13580,7 +13603,19 @@ function _readsCalls() {
 // Coverage under the ruler: depth of every read (not only the drawn ones), bars split into base colours where the
 // non-reference bases reach 20% of the reads (igv.js's allele-frequency threshold), downsampled windows marked
 // below. Hover: counts per base and strand; click: sort the reads by their base there.
-const _COV_H = 34;
+// Its height by mouse (owner's request 2026-12-09): the track's lower edge drags (row-resize cursor), 20-200 px; a double-click
+// there sets it back to 34. It was a fixed 34. The head (_readsHeadH) and every hit test below it read _COV_H, so they follow.
+const _COV_H_DEFAULT = 34, _COV_H_MIN = 20, _COV_H_MAX = 200;
+let _COV_H = _COV_H_DEFAULT;
+function _readsSetCovH(px) {
+    const h = Math.round(Math.max(_COV_H_MIN, Math.min(_COV_H_MAX, px)));
+    if (h === _COV_H) return;
+    _COV_H = h;
+    const v = _readsView;
+    if (!v) return;
+    _readsSizeSpacer(v);
+    _readsDraw();
+}
 function _readsCountsHtml(p) {
     const calls = _readsCalls();
     const c = calls && SampleCall.countsAt(calls.counts, p);

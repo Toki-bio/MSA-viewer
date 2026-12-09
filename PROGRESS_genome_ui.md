@@ -1,9 +1,9 @@
 # PROGRESS: genome / reads view UI (branch feat/genome-ui, from main 87da577)
 
 STATE
-- done: 1 name column width
-- in progress: 2 coverage height
-- next: 3 "+" message, 4 Sites list
+- done: 1 name column width, 2 coverage height
+- in progress: 3 "+" message
+- next: 4 Sites list
 
 Checks live in tests/regression/genome-ui.js (one suite, registered in tests/run-all.js). Run one with
 `NODE_PATH=C:\work\MSA-viewer\node_modules CHECK_FILTER="..." node tests/regression/genome-ui.js`.
@@ -26,3 +26,16 @@ Done. Check `name column: drag the edge 160 -> 220, ...` in tests/regression/gen
 - FAIL on 87da577: `[FAIL] name column: drag the edge 160 -> 220, ... - {"hover":"","before":{"nw":160,"left":0,"cell":1},"after":{"nw":160,"left":0,"cell":1},"label":156,"atCentre":"C","want":"C","hover2":"","fit":160,"wantFit":260,"nameDrawn":false,"kept":{"nw":160,"chrom":"chrB"},"errors":[]}`
 - PASS on the branch: `[PASS] (4254ms) name column: drag the edge 160 -> 220, letters and labels follow, double-click fits the long name, kept on switch`
 - also passing: tests/regression/paf.js 10 of 10, tests/unit/paf-parser.test.js.
+
+## 2. Coverage track height by mouse
+
+Think: _COV_H (const 34) is read by _readsHeadH, the hit test (covTop/geneTop), _readsDraw (geneTop), _readsDrawCoverage and
+genome-view.js (hatch, wide text). Make it a `let`, set through _readsSetCovH (20-200, resizes the spacer, redraws); the lower
+edge (+-3 px, any x) drags with a row-resize cursor, double-click resets 34; reset on genome close. The PAF band cache key
+holds `top`, so it follows. Test: drag 34 -> 94, head +60, a click on the B block at its new place fits chrA 1000-1500 (from
+the hand-written PAF), drag up clamps at 20, double-click gives 34.
+
+Done. Check `coverage height: drag the lower edge 34 -> 94, ...`.
+- FAIL on 87da577: `[FAIL] coverage height: ... - {"hover":"","head0":109,"grown":{"cov":34,"head":109},"at":{"x":461.5,"y":77},"fitted":{"left":1000,"right":1500},"clamped":34,"reset":34,"errors":[]}`
+- PASS on the branch: `[PASS] (2639ms) coverage height: drag the lower edge 34 -> 94, the B block below is still hit, clamps at 20, double-click resets 34`
+- also passing: paf.js 10 of 10, cache-bust.
