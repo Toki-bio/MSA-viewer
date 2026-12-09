@@ -279,6 +279,7 @@
     function pickFiles(files) {
         const all = Array.from(files), errors = [], by = re => all.filter(f => re.test(f.name));
         const paf = by(/\.paf$/i)[0] || null;   // the second assembly, as B-to-A minimap2 output
+        const sites = by(/\.(tsv|bed)$/i)[0] || null;   // a list of places to walk (the Sites window): contig:position or BED
         // a .fa.gz in the same folder is left out when the plain FASTA is there: only a lone .fa.gz is refused (GLM audit #4)
         const fastas = by(/\.(fa|fasta|fna|fas)$/i), fais = by(/\.fai$/i);
         const fai = fais.find(i => fastas.some(f => f.name + '.fai' === i.name)) || fais[0] || null;
@@ -296,7 +297,7 @@
         if (bam && !bai && bais.length) errors.push('None of the .bai files goes with a BAM by name (x.bam with x.bam.bai or x.bai): select the BAM with its own index.');
         else if (bam && !bai) errors.push('The BAM needs its .bai: make it with samtools index, then select both.');
         if (bais.length && !bam) errors.push('A .bai came without its BAM: select the BAM too.');
-        return { fasta, fai, bam, bai, paf, errors };
+        return { fasta, fai, bam, bai, paf, sites, errors };
     }
 
     // As BamParser.matchReference: the same name apart from case, a 'chr' prefix, a '.version' suffix or M/MT
@@ -332,5 +333,39 @@
         return { name: hit, rest: t.slice(colon + 1).trim() };
     }
 
-    return { TILE, MAX_TILE_READS, CACHE_BYTES, GROUP, spanOf, tileRange, readKey, loadTile, recovered, assemble, TileCache, loadedRun, packWindow, createLoader, callsFor, indexBytes, firstRead, cutSpans, planView, isGenomeSet, pickFiles, matchChromosomes, parseLocus, normName };
+    /**
+     * A list of sites: tab-separated, one per line. The first column is contig:position (1-based, as the jump box takes it;
+     * contig:from-to a range), or the line is BED (contig, 0-based start, end). The other columns are text, named by a header
+     * line when there is one (a first line whose place does not parse). Lines starting with # and track/browser lines are skipped.
+     * Returns { sites: [{ name, from, to, cols }], header, unknown (contig not in the .fai), bad (unreadable lines) }; from/to
+     * 0-based inclusive, name as in the .fai.
+     */
+    function parseSites(text, fai) {
+        const byName = new Map(fai.map(e => [e.name, e])), byNorm = new Map(fai.map(e => [normName(e.name), e]));
+        const sites = [], int = s => (/^[\d,]+$/.test(s) ? parseInt(s.replace(/,/g, ""), 10) : NaN);
+        let header = null, unknown = 0, bad = 0, first = true, bedCols = 0;
+        for (const raw of String(text).split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line || line[0] === "#" || /^(track|browser)\b/.test(line)) continue;
+            const f = line.split(line.includes("\t") ? "\t" : /\s+/).map(s => s.trim());
+            let name = null, from = NaN, to = NaN, rest = null;
+            const m = /^(.+):([\d,]+)(?:\s*(?:-|\u2013|\.\.)\s*([\d,]+))?$/.exec(f[0]);
+            if (f.length >= 3 && !Number.isNaN(int(f[1])) && !Number.isNaN(int(f[2]))) { name = f[0]; from = int(f[1]); to = int(f[2]) - 1; rest = f.slice(3); bedCols = 3; }
+            else if (m) { name = m[1]; from = int(m[2]) - 1; to = m[3] != null ? int(m[3]) - 1 : from; rest = f.slice(1); }
+            if (name == null || Number.isNaN(from) || Number.isNaN(to) || from < 0) {
+                if (first) header = f; else bad++;
+                first = false;
+                continue;
+            }
+            first = false;
+            if (to < from) [from, to] = [to, from];
+            const e = byName.get(name) || byNorm.get(normName(name));
+            if (!e || from >= e.length) { unknown++; continue; }
+            sites.push({ name: e.name, from, to: Math.min(to, e.length - 1), cols: rest });
+        }
+        // a header names the columns after the place (one column for contig:position, three for BED)
+        return { sites, header: header ? header.slice(bedCols || 1) : null, unknown, bad };
+    }
+
+    return { TILE, MAX_TILE_READS, CACHE_BYTES, GROUP, spanOf, tileRange, readKey, loadTile, recovered, assemble, TileCache, loadedRun, packWindow, createLoader, callsFor, indexBytes, firstRead, cutSpans, planView, isGenomeSet, pickFiles, matchChromosomes, parseLocus, normName, parseSites };
 });

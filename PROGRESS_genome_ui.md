@@ -1,9 +1,9 @@
 # PROGRESS: genome / reads view UI (branch feat/genome-ui, from main 87da577)
 
 STATE
-- done: 1 name column width, 2 coverage height, 3 "+" message
-- in progress: 4 Sites list
-- next: final test runs, report
+- done: 1 name column width, 2 coverage height, 3 "+" message, 4 Sites list
+- in progress: final test runs
+- next: report
 
 Checks live in tests/regression/genome-ui.js (one suite, registered in tests/run-all.js). Run one with
 `NODE_PATH=C:\work\MSA-viewer\node_modules CHECK_FILTER="..." node tests/regression/genome-ui.js`.
@@ -50,3 +50,19 @@ view. readsGoTo (a jump to a position) sets the cell to 12. Fix: in the button's
 Done. Check `zoom: "+" at the closest zoom ...`.
 - FAIL on 87da577: `[FAIL] zoom: "+" at the closest zoom (after a jump) says so; ... - {"cell0":12,"cell1":12,"said":"","said2":"","cell2":12,"errors":[]}`
 - PASS on the branch: `[PASS] (2555ms) zoom: "+" at the closest zoom (after a jump) says so; one step out, "+" zooms in again`
+
+## 4. Sites list window
+
+Think: files picked with the genome go through GenomeWindow.pickFiles (genome-window.js) and _genomeOpen; files dropped on an open
+genome go through _routeReadsFile (script.js), as the .paf does. The window copies openPafRegionsPanel (var-window frame,
+_initWindowFrame, .dot-region rows). Plan: pickFiles takes a .tsv/.bed as `sites`; GenomeWindow.parseSites reads contig:position
+(1-based, or a range) or BED (0-based start, end), header line names the other columns, contigs matched to the .fai like a BAM
+(case, chr, .version); a bad sites file never blocks the genome, it is said in the message. The window lists all contigs
+(cap 5000 rows) as a table; a click: _genomeShow when the contig differs, _readsFit(from-5000, to+5000), a single position marked
+(focusPos). A "Sites" button next to "B regions". Test: synthetic tsv in the review list's columns (jump, class, score,
+hifiasm_at_site, view_10kb) + a BED dropped later through #fileInput. The real review34_bipes/sites.tsv was parsed locally only
+(21 sites, header class/score/hifiasm_at_site/view_10kb, 0 bad); it is not in the repo.
+
+Done. Check `sites: a .tsv opened with the genome lists 2 sites; ...`.
+- FAIL on 87da577: `[FAIL] sites: ... - no Sites window after opening: {"shown":{"win":false,"btn":false,"rows":[],"head":[]},"errors":[]}`
+- PASS on the branch: `[PASS] (3140ms) sites: a .tsv opened with the genome lists 2 sites; a click switches contig and shows +-5 kb; a .bed dropped later replaces it`

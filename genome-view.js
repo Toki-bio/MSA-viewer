@@ -37,6 +37,8 @@ async function _genomeOpen(files) {
             paf = await _genomeParsePaf(f.paf, fai);
             if (paf.error) { showMessage(paf.error, 12000); return; }
         }
+        // a list of sites (.tsv or .bed) never stops the genome from opening: what could not be used is said
+        const sites = f.sites ? _genomeParseSitesFile(f.sites.name, await f.sites.text(), fai) : null;
         if (state.seqs && state.seqs.length && !confirm('Opening a genome closes the alignment that is open. Go on?')) return;
         if (_genome) _genomeClose();
         _clearFailedLoad();
@@ -46,7 +48,7 @@ async function _genomeOpen(files) {
         if (_canvasDeferredToken) { _canvasDeferredToken.cancelled = true; _canvasDeferredToken = null; }
         _readsFilter = { ..._READS_FILTER_DEFAULT };
         _readsOpts = { ..._READS_OPTS_DEFAULT };
-        _genome = { fasta: f.fasta, bam: f.bam, index, fai, refIds, paf, sampleName: f.bam ? f.bam.name.replace(/\.bam$/i, '') : f.fasta.name, left: 0, barLeft: 0, dir: 1, gateBytes: _GENOME_GATE,
+        _genome = { fasta: f.fasta, bam: f.bam, index, fai, refIds, paf, sites: sites && sites.sites.length ? sites : null, sampleName: f.bam ? f.bam.name.replace(/\.bam$/i, '') : f.fasta.name, left: 0, barLeft: 0, dir: 1, gateBytes: _GENOME_GATE,
             budget: GenomeWindow.CACHE_BYTES, adopting: false, adoptAgain: false, refBusy: 0, callsTimer: 0, moved: 0, opening: false, tooWide: false, waiting: false, tlenMedian: 0, chrom: null };
         document.body.classList.add('genome-mode');
         const reads = document.getElementById('modeReads');
@@ -55,9 +57,10 @@ async function _genomeOpen(files) {
         _genomeShow(fai[0].name);
         syncQuickModeSwitch();
         const n = fai.length, src = el('sourceInfo');
-        if (src) src.textContent = (f.bam ? `${f.fasta.name} + ${f.bam.name}` : f.fasta.name) + (f.paf ? ` + ${f.paf.name}` : '');
+        if (src) src.textContent = (f.bam ? `${f.fasta.name} + ${f.bam.name}` : f.fasta.name) + (f.paf ? ` + ${f.paf.name}` : '') + (_genome.sites ? ` + ${f.sites.name}` : '');
         showMessage(`${f.fasta.name}: ${n.toLocaleString()} sequence${n === 1 ? '' : 's'}` + (f.bam ? `, reads from ${f.bam.name}, read where you look.` : ', no reads.')
-            + (paf ? ` Assembly B through ${paf.file} (${paf.blocks.length.toLocaleString()} block${paf.blocks.length === 1 ? '' : 's'}).` : ''), 4000);
+            + (paf ? ` Assembly B through ${paf.file} (${paf.blocks.length.toLocaleString()} block${paf.blocks.length === 1 ? '' : 's'}).` : '') + (sites ? ' ' + _genomeSitesNote(sites) : ''), sites ? 8000 : 4000);
+        if (_genome.sites) openSitesPanel();
     } catch (e) {
         console.error('genome open:', e);
         showMessage('The genome could not be opened: ' + e.message, 9000);
@@ -76,6 +79,8 @@ function _genomeClose() {
     if (g.cache) g.cache.clear();
     _readsDispose();
     _genome = null;
+    _READS_NAME_W = _READS_NAME_W_DEFAULT;   // the widths set by mouse last while the genome is open
+    _COV_H = _COV_H_DEFAULT;
     bamState = _genomeEmptyBam();
     document.body.classList.remove('genome-mode');
     _genomeUi(false);
@@ -83,6 +88,8 @@ function _genomeClose() {
     if (c) { c.checked = true; _lastModeRadioId = 'modeCanvas'; }
     const win = document.getElementById('variantsWindow');
     if (win) win.style.display = 'none';
+    const sw = document.getElementById('sitesWindow');
+    if (sw) sw.style.display = 'none';
     alignmentContainer.innerHTML = '';
     const src = el('sourceInfo');
     if (src) src.textContent = 'No file loaded';
@@ -167,6 +174,83 @@ function _pafJump(text) {
     return true;
 }
 
+// ---- a list of sites (.tsv or .bed): the Sites window ------------------------------------------------------------------------
+// Owner's request 2026-12-09: a review list of places (first column contig:position as the jump box takes it, or BED), selected
+// with the genome or dropped later, shown as a window like "B regions" over every contig; a click goes there, switching the
+// chromosome, and shows the site with 5 kb on each side. The parsing is GenomeWindow.parseSites (genome-window.js).
+const _SITES_PAD = 5000, _SITES_CAP = 5000;
+function _genomeParseSitesFile(fileName, text, fai) {
+    return { file: fileName, ...GenomeWindow.parseSites(text, fai) };
+}
+function _genomeSitesNote(s) {
+    const n = s.sites.length, left = [];
+    if (s.unknown) left.push(`${s.unknown.toLocaleString()} on a contig not in this genome or past its end`);
+    if (s.bad) left.push(`${s.bad.toLocaleString()} line${s.bad === 1 ? '' : 's'} not read (the first column must be contig:position, or the file BED)`);
+    return n ? `${n.toLocaleString()} site${n === 1 ? '' : 's'} from ${s.file}${left.length ? '; ' + left.join(', ') : ''}. The Sites button lists them.`
+        : `No site of ${s.file} could be used${left.length ? ': ' + left.join(', ') : ''}.`;
+}
+// A .tsv or .bed dropped or picked while a genome is open
+async function _genomeLoadSitesDropped(file) {
+    const g = _genome;
+    if (!g) return;
+    const s = _genomeParseSitesFile(file.name, await file.text(), g.fai);
+    showMessage(_genomeSitesNote(s), 8000);
+    if (!s.sites.length) return;
+    g.sites = s;
+    _genomeUi(true);
+    openSitesPanel();
+}
+function openSitesPanel() {
+    const S = _genome && _genome.sites;
+    if (!S) { showMessage('No sites are loaded: select a .tsv (contig:position in the first column) or a .bed with the genome, or drop it on the open genome.', 7000); return; }
+    let win = document.getElementById('sitesWindow');
+    if (!win) {
+        win = document.createElement('div');
+        win.id = 'sitesWindow';
+        win.className = 'var-window';
+        win.innerHTML = '<div class="win-rz" data-dir="n"></div><div class="win-rz" data-dir="s"></div><div class="win-rz" data-dir="e"></div><div class="win-rz" data-dir="w"></div>'
+            + '<div class="win-rz" data-dir="ne"></div><div class="win-rz" data-dir="nw"></div><div class="win-rz" data-dir="se"></div><div class="win-rz" data-dir="sw"></div>'
+            + '<div class="win-titlebar" id="sitesTitleBar" style="--win-pad:10px;cursor:move;"><h3 style="pointer-events:none;">Sites</h3>'
+            + '<span class="win-btns"><button type="button" id="sitesMaxBtn" class="win-close win-maxbtn" title="Maximize (or double-click the title bar)">&#9633;</button>'
+            + '<button type="button" id="sitesCloseBtn" class="win-close" title="Close">&times;</button></span></div>'
+            + '<div class="var-toolbar" id="sitesSummary"></div>'
+            + '<div id="sitesItems" style="overflow:auto;max-height:70vh;"></div>'
+            + '<div class="var-help">Each row is one site of the list, on any contig: click to go there, with 5 kb on each side. The other columns of the file are shown as they are.</div>';
+        document.body.appendChild(win);
+        _initWindowFrame(win, win.querySelector('#sitesTitleBar'), win.querySelector('#sitesMaxBtn'), { minW: 420, minH: 160 });
+        win.querySelector('#sitesCloseBtn').addEventListener('click', () => { win.style.display = 'none'; });
+        win.querySelector('#sitesItems').addEventListener('click', e => { const r = e.target.closest('.dot-region[data-i]'); if (r) _sitesGo(+r.dataset.i); });
+    }
+    win.style.display = '';
+    _fillSites();
+}
+function _fillSites() {
+    const S = _genome && _genome.sites, win = document.getElementById('sitesWindow');
+    if (!S || !win) return;
+    const list = S.sites, contigs = new Set(list.map(s => s.name)).size;
+    document.getElementById('sitesSummary').textContent = `${list.length.toLocaleString()} site${list.length === 1 ? '' : 's'} on ${contigs.toLocaleString()} contig${contigs === 1 ? '' : 's'}, from ${S.file}`
+        + (S.unknown ? `; ${S.unknown.toLocaleString()} not in this genome` : '') + (S.bad ? `; ${S.bad.toLocaleString()} line${S.bad === 1 ? '' : 's'} not read` : '');
+    const loc = s => `${s.name}:${(s.from + 1).toLocaleString()}` + (s.to > s.from ? `-${(s.to + 1).toLocaleString()}` : '');
+    const head = S.header ? '<tr style="color:#555;text-align:left;"><th style="padding:2px 6px;">#</th><th style="padding:2px 6px;">site</th>'
+        + S.header.map(h => `<th style="padding:2px 6px;">${_escapeHtml(h)}</th>`).join('') + '</tr>' : '';
+    const rows = list.slice(0, _SITES_CAP).map((s, i) => `<tr class="dot-region" data-i="${i}" style="cursor:pointer;border-bottom:1px solid #eee;" title="Click: go to ${_escapeHtml(loc(s))}, 5 kb on each side">`
+        + `<td style="padding:2px 6px;"><b>${i + 1}</b></td><td style="padding:2px 6px;white-space:nowrap;">${_escapeHtml(loc(s))}</td>`
+        + s.cols.map(c => `<td style="padding:2px 6px;">${_escapeHtml(c)}</td>`).join('') + '</tr>').join('');
+    document.getElementById('sitesItems').innerHTML = `<table style="border-collapse:collapse;font-size:11px;width:100%;">${head}${rows}</table>`
+        + (list.length > _SITES_CAP ? `<div style="padding:4px 6px;color:#888;">and ${(list.length - _SITES_CAP).toLocaleString()} more (beyond the list cap)</div>` : '');
+    win.style.width = win.style.width || '620px';
+}
+function _sitesGo(i) {
+    const g = _genome, s = g && g.sites && g.sites.sites[i];
+    if (!s) return;
+    if (s.name !== g.chrom.name) _genomeShow(s.name);
+    _readsFit(Math.max(0, s.from - _SITES_PAD), Math.min(g.chrom.length - 1, s.to + _SITES_PAD));
+    bamState.focusPos = s.from === s.to ? s.from : null;   // a single position is marked, as a jump to it is
+    _readsDraw();
+    const win = document.getElementById('sitesWindow');
+    if (win) { win.querySelectorAll('.dot-region.dot-region-active').forEach(x => x.classList.remove('dot-region-active')); const row = win.querySelector(`.dot-region[data-i="${i}"]`); if (row) row.classList.add('dot-region-active'); }
+}
+
 function _genomeUi(on) {
     ensureSampleRowButton();
     const group = document.getElementById('readsZoomGroup'), jb = document.getElementById('readsJumpBox');
@@ -194,6 +278,16 @@ function _genomeUi(on) {
         close.parentNode.insertBefore(prb, close);
     }
     prb.style.display = on && _genome && _genome.paf ? '' : 'none';
+    let sb = document.getElementById('readsSitesButton');
+    if (!sb) {
+        sb = document.createElement('button');
+        sb.id = 'readsSitesButton'; sb.type = 'button'; sb.textContent = 'Sites';
+        sb.title = 'The list of sites (.tsv or .bed) opened with the genome or dropped on it. Click a row to go there (+-5 kb).';
+        sb.style.cssText = close.style.cssText;
+        sb.addEventListener('click', openSitesPanel);
+        close.parentNode.insertBefore(sb, close);
+    }
+    sb.style.display = on && _genome && _genome.sites ? '' : 'none';
     if (on) {
         sel.innerHTML = '';
         for (const e of _genome.fai) { const o = document.createElement('option'); o.value = e.name; o.textContent = e.name; sel.appendChild(o); }

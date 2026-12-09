@@ -148,6 +148,45 @@ check('zoom: "+" at the closest zoom (after a jump) says so; one step out, "+" z
     return { pass: ok, detail: JSON.stringify({ cell0, cell1, said, said2, cell2, errors }) };
 });
 
+// ---- 4. the Sites window --------------------------------------------------------------------------------------------------
+// New: a .tsv (first column contig:position, the jump box's form; other columns text, a header line names them) selected with
+// the genome, or a .bed dropped later, lists its sites over all contigs; a click switches contig and shows the site +-5 kb.
+// Synthetic sites only, in the column layout of a real review list (jump, class, score, hifiasm_at_site, view_10kb).
+const SITES_TSV = ['jump\tclass\tscore\thifiasm_at_site\tview_10kb',
+    'chrB:20,001\tMISJOIN\t201.00\tHIFI_EDGE\tchrB:15001-25001',
+    LONG + ':50001\tGAP\t28.00\tHIFI_SPANS\t' + LONG + ':45001-55001',
+    'ctg_not_here:10\tGAP\t1.00\tNONE\tctg_not_here:1-5010'].join('\n') + '\n';
+const SITES_BED = 'track name=test\nchrB\t100\t200\tbed_site_one\n';
+check('sites: a .tsv opened with the genome lists 2 sites; a click switches contig and shows +-5 kb; a .bed dropped later replaces it', async (page) => {
+    const errors = await open(page, genomeFiles(file('sites.tsv', Buffer.from(SITES_TSV))));
+    const shown = await page.evaluate(() => {
+        const w = document.getElementById('sitesWindow'), btn = document.getElementById('readsSitesButton');
+        return { win: !!w && w.style.display !== 'none', btn: !!btn && btn.style.display !== 'none', rows: [...document.querySelectorAll('#sitesItems .dot-region')].map(r => [...r.cells].map(c => c.textContent.trim()).join(' ')),
+            head: [...document.querySelectorAll('#sitesItems th')].map(t => t.textContent), summary: document.getElementById('sitesSummary')?.textContent };
+    });
+    if (!shown.win || !shown.rows.length) return { pass: false, detail: 'no Sites window after opening: ' + JSON.stringify({ shown, errors }) };
+    const view = () => page.evaluate(() => { const v = _readsView, l = _readsLeft() / v.cell + bamState.refStart; return { chrom: bamState.refName, left: Math.round(l), right: Math.round(l + (v.w - _READS_NAME_W) / v.cell), focus: bamState.focusPos }; });
+    await page.click('#sitesItems .dot-region[data-i="0"]');
+    await idle(page);
+    const v1 = await view();
+    await page.click('#sitesItems .dot-region[data-i="1"]');
+    await idle(page);
+    const v2 = await view();
+    await page.setInputFiles('#fileInput', file('more.bed', Buffer.from(SITES_BED)));
+    await page.waitForFunction(() => _genome.sites && _genome.sites.file === 'more.bed', null, { timeout: 10000 });
+    await page.click('#sitesItems .dot-region[data-i="0"]');
+    await idle(page);
+    const v3 = await view();
+    const bedRows = await page.evaluate(() => document.querySelectorAll('#sitesItems .dot-region').length);
+    const near = (a, b) => Math.abs(a - b) <= 2;
+    const ok = !errors.length && shown.win && shown.btn && shown.rows.length === 2 && /chrB:20,001 MISJOIN 201\.00 HIFI_EDGE/.test(shown.rows[0])
+        && shown.head.includes('class') && shown.head.includes('view_10kb') && /1 not in this genome/.test(shown.summary)
+        && v1.chrom === 'chrB' && near(v1.left, 15000) && near(v1.right, 25001) && v1.focus === 20000
+        && v2.chrom === LONG && near(v2.left, 45000) && near(v2.right, 55001) && v2.focus === 50000
+        && bedRows === 1 && v3.chrom === 'chrB' && near(v3.left, 0) && near(v3.right, 5200) && v3.focus === null;
+    return { pass: ok, detail: JSON.stringify({ shown, v1, v2, v3, bedRows, errors }) };
+});
+
 // ---- the runner -------------------------------------------------------------------------------------------------------
 (async () => {
     const { server, baseUrl } = await start();

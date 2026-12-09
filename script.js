@@ -11244,6 +11244,8 @@ async function _sniffReadsKind(file) {
  */
 async function _routeReadsFile(file, indexFile = null) {
     if (/\.vcf(\.gz)?$/i.test(file.name) && bamState.reads && bamState.reads.length) { await _readsLoadVcf(file); return true; }
+    // a list of sites (.tsv / .bed) dropped on an open genome: the Sites window (genome-view.js); without a genome as before
+    if (_genome && /\.(tsv|bed)$/i.test(file.name)) { await _genomeLoadSitesDropped(file); return true; }
     // a .paf of assembly B against the open reference: needs the reference (the genome view) first
     if (/\.paf$/i.test(file.name)) {
         if (!_genome) {
