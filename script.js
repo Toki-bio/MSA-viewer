@@ -12323,6 +12323,7 @@ function _readsDrawPaf(v, a, b, X, top) {
 
 function _readsDrawPafNow(ctx, v, a, b, X, top) {
     const { w } = v, cell = v.cell, sl = _readsLeft(), blocks = v.paf || [];
+    v._pafNameEnd = [];   // where the last name ended in each lane: per draw, or names vanish after the first draw
     ctx.fillStyle = '#fff'; ctx.fillRect(0, top, w, v.pafH);
     ctx.fillStyle = '#ddd'; ctx.fillRect(0, top + v.pafH - 1, w, 1);
     ctx.fillStyle = '#666'; ctx.font = '9px monospace'; ctx.textAlign = 'right';

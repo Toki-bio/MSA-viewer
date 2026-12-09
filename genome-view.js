@@ -160,8 +160,10 @@ function _pafJump(text) {
     if (!a.hit) { showMessage(`${name}:${(from + 1).toLocaleString()} is in no aligned block of ${name}: it lies outside what the PAF aligns to the reference.`, 8000); return true; }
     const fai = P.faiOf.get(a.tName);
     if (fai && fai !== g.chrom.name) _genomeShow(fai);
-    if (b.hit && b.tName === a.tName && m[2] != null) _readsFit(a.tPos, b.tPos);
+    // a reverse-strand block maps a B range onto A backwards (from > to): fit the range in A order
+    if (b.hit && b.tName === a.tName && m[2] != null) _readsFit(Math.min(a.tPos, b.tPos), Math.max(a.tPos, b.tPos));
     else readsGoTo(a.tPos, { sort: false });
+    if (a.approx || (b.hit && b.approx)) showMessage(`${name}: this block of the .paf has no usable cs/cg tag (missing, or not parsed), so the place is placed linearly inside the block and may be off by up to a few kb. Make the PAF with minimap2 -c --cs.`, 8000);
     return true;
 }
 

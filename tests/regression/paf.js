@@ -239,6 +239,39 @@ check('PAF: repeat-dense PAF zoomed out stays responsive (sub-pixel blocks skipp
     return { pass: ok, detail: JSON.stringify({ ms, blit, r, pinkYes, red, errors }) };
 });
 
+// a B range on a reverse-strand block maps onto A backwards; the view must still fit that range, not fall back to the whole
+// chromosome. a2 (q100-300, '-', cg 100M2D100M on chrA 500-702): rc0 = 299 - bPos; a2:150 (0-based 149, rc0 150) -> t652,
+// a2:250 (0-based 249, rc0 50) -> t550 (hand-walked as in the unit test). Before the fix: _readsFit(652, 550), cell = minimum.
+check('PAF: a range on a reverse-strand block fits that range (a2:150-250 shows chrA 550-652)', async (page) => {
+    const errors = await open(page, genomeFiles(true));
+    await jump(page, 'a2:150-250');
+    const v = await page.evaluate(() => { const v = _readsView, left = _readsLeft() / v.cell + bamState.refStart; return { left, right: left + (v.w - _READS_NAME_W) / v.cell, cell: v.cell, min: _readsMinCell(v) }; });
+    const ok = !errors.length && v.left <= 550 + 1 && v.right >= 652 && v.right - v.left < 3 * 103 && v.cell > v.min;
+    return { pass: ok, detail: JSON.stringify({ ...v, errors }) };
+});
+
+// contig names in the B track are drawn on every draw, not only the first: count the names the track draws for one view,
+// scroll away and back to the same view, count again. Before the fix v._pafNameEnd kept the old ends and skipped every name.
+check('PAF: contig names are drawn again after scrolling away and back', async (page) => {
+    const errors = await open(page, genomeFiles(true));
+    // a view where the blocks start on screen (a name is drawn at a block's left end only when that end is visible)
+    await page.evaluate(() => _readsFit(0, 999));
+    await page.waitForTimeout(30);
+    await page.waitForFunction(() => typeof _genomeIdle === 'function' && _genomeIdle(), null, { timeout: 30000 });
+    const r = await page.evaluate(() => {
+        const names = new Set(_genome.paf.blocks.map(b => b.qName)), drawn = [], orig = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { if (names.has(String(t).replace(/ \(2nd\)$/, ''))) drawn.push(t); return orig.call(this, t, ...a); };
+        const v = _readsView, count = () => { drawn.length = 0; v._pafLayer = null; _readsDraw(); return drawn.length; };
+        const left0 = _readsLeft(), first = count();
+        for (const d of [300, -600, 300]) { _readsSetLeft(Math.max(0, left0 + d)); _readsDraw(); }
+        _readsSetLeft(left0); const again = count();
+        CanvasRenderingContext2D.prototype.fillText = orig;
+        return { first, again };
+    });
+    const ok = !errors.length && r.first > 0 && r.again === r.first;
+    return { pass: ok, detail: JSON.stringify({ ...r, errors }) };
+});
+
 // ---- the runner -------------------------------------------------------------------------------------------------------
 (async () => {
     const { server, baseUrl } = await start();
