@@ -2,8 +2,8 @@
 
 STATE
 - done: 1 name column width, 2 coverage height, 3 "+" message, 4 Sites list
-- in progress: final test runs
-- next: report
+- in progress: -
+- next: review and merge by the main session
 
 Checks live in tests/regression/genome-ui.js (one suite, registered in tests/run-all.js). Run one with
 `NODE_PATH=C:\work\MSA-viewer\node_modules CHECK_FILTER="..." node tests/regression/genome-ui.js`.
@@ -66,3 +66,11 @@ hifiasm_at_site, view_10kb) + a BED dropped later through #fileInput. The real r
 Done. Check `sites: a .tsv opened with the genome lists 2 sites; ...`.
 - FAIL on 87da577: `[FAIL] sites: ... - no Sites window after opening: {"shown":{"win":false,"btn":false,"rows":[],"head":[]},"errors":[]}`
 - PASS on the branch: `[PASS] (3140ms) sites: a .tsv opened with the genome lists 2 sites; a click switches contig and shows +-5 kb; a .bed dropped later replaces it`
+
+## Final runs (on d40dbff)
+- node tests/unit/paf-parser.test.js: all hand-computed oracles pass (LF and CRLF)
+- node tests/regression/paf.js: 10 of 10 passed
+- node tests/meta/cache-bust.test.js: every ?v= is newer than its file
+- node tests/regression/genome.js ("genome view in the page"): 44 of 44 passed
+- node tests/regression/genome-ui.js (new): 4 of 4 passed
+- CHECK_FILTER="reads" node tests/regression/run-all.js: 38/38 passed (the full 2-hour regression suite was not run)
