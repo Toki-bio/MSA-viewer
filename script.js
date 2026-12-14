@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v361';
+const BUILD_TAG = 'v362';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -30644,7 +30644,7 @@ function showContextMenu(e, index, canvasPos) {
         contextMenu.appendChild(sepAnalysis);
 
         const blastItem = document.createElement('div');
-        blastItem.textContent = 'BLAST Search';
+        blastItem.textContent = 'Local similarity search';
         blastItem.addEventListener('click', () => {
             const seqData = state.seqs[index];
             const ungappedSeq = seqData.seq.replace(/-/g, '');
@@ -35938,7 +35938,7 @@ function showBlastDialog(sequenceHeader, sequenceSeq) {
 
     const title = document.createElement('div');
     title.className = 'blast-dialog-title';
-    title.textContent = 'BLAST Search';
+    title.textContent = 'Local similarity search';
 
     const content = document.createElement('div');
     content.className = 'blast-dialog-content';
@@ -36008,7 +36008,7 @@ function showBlastDialog(sequenceHeader, sequenceSeq) {
             dbContainer.appendChild(label);
         }
     }).catch(() => {
-        dbLoading.textContent = 'Server not available - no BLAST databases';
+        dbLoading.textContent = 'Server not available - no search databases';
     });
 
     // Manage databases button
@@ -36140,7 +36140,7 @@ function showDbManagementModal() {
     dialog.style.maxWidth = '640px';
     const titleBar = document.createElement('div');
     titleBar.className = 'blast-text-title-bar';
-    titleBar.innerHTML = '<span>Manage BLAST Databases</span>';
+    titleBar.innerHTML = '<span>Manage Search Databases</span>';
     const closeBtn = document.createElement('button');
     closeBtn.className = 'blast-close-btn';
     closeBtn.textContent = '×';
@@ -36337,7 +36337,7 @@ function _applyEvalueCutoff(results, evalue) {
 }
 
 async function runBlastSearch(seqHeader, seqSeq, databases, evalue) {
-    showMessage('Running BLAST search...', 0);
+    showMessage('Running similarity search...', 0);
     const queryLen = seqSeq.replace(/[-\s]/g, '').length;
 
     const makeSearch = (db) => new Promise((resolve) => {
@@ -36417,7 +36417,7 @@ async function runBlastSearch(seqHeader, seqSeq, databases, evalue) {
     try {
         const pairs = await Promise.all(databases.map(db => makeSearch(db)));
         const results = _applyEvalueCutoff(Object.fromEntries(pairs), evalue);
-        showMessage('BLAST search complete!', 2000);
+        showMessage('Similarity search complete!', 2000);
         displayBlastResults(seqHeader, queryLen, results);
     } catch (err) {
         console.error('BLAST search error:', err);
@@ -36741,7 +36741,7 @@ function displayBlastResults(queryName, queryLen, results) {
     titleBar.className = 'blast-text-title-bar';
     titleBar.id = 'blastResultsTitleBar';
     const titleEl = document.createElement('span');
-    titleEl.textContent = `BLAST Results \u2014 ${queryName}  (${queryLen} nt)`;
+    titleEl.textContent = `Similarity search results \u2014 ${queryName}  (${queryLen} nt)`;
     titleEl.style.fontWeight = 'bold';
     titleEl.style.fontSize = '13px';
     const closeBtn = document.createElement('button');

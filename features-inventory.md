@@ -216,7 +216,7 @@ Search bar accepts exact motifs (with configurable 0–10 mismatches) or JavaScr
 
 **Why novel:** Regex mode with the `.*` toggle is a single-checkbox conversion from exact to pattern search. Match-length-aware highlighting is rare.
 
-### Sequence search ("BLAST Search" menu item) — client-side JS engine, NOT real BLAST
+### Sequence search ("Local similarity search" menu item) — client-side JS engine, NOT real BLAST
 
 **This is the single most confused feature in the codebase (2026-08-23: it silently broke, took hours to root-cause, see below) — read this whole section before touching any of the files it names.**
 

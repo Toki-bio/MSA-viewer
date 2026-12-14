@@ -49,7 +49,7 @@ No installation, no build step, no framework dependencies.
 - **Publication export**: SVG (viewport or full), Word-compatible RTF with per-residue
   conservation shading, FASTA, Newick
 - **Shareable snapshots**: save and reopen a viewer state as JSON, standalone HTML, or URL
-- **Optional server**: local BLAST database hosting and SSH remote file loading
+- **Optional server**: local sequence-database hosting and SSH remote file loading
 
 ## Quick Start
 

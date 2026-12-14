@@ -9617,7 +9617,7 @@ check('Audit: deleting every sequence or every column is refused', async (page) 
 
 // ---------- pre-publication audit (2026-10-14) ----------
 
-check('XSS: a sequence name with HTML is shown as text in the BLAST Search dialog', async (page) => {
+check('XSS: a sequence name with HTML is shown as text in the similarity search dialog', async (page) => {
   // The dialog built its label with innerHTML from the name, so a shared FASTA or
   // ?data= link with a name like <img onerror=...> ran script on the public site.
   const dialogs = [];
@@ -9625,7 +9625,7 @@ check('XSS: a sequence name with HTML is shown as text in the BLAST Search dialo
   await page.evaluate(() => { window.__xss = 0; });
   await loadFasta(page, '>Gene<details/open/ontoggle=window.__xss=1;alert(1)>\nACGTACGTAC\n>b\nACGTTCGTAC\n');
   await page.click('.seq-line[data-seq-index="0"] > .seq-name', { button: 'right' });
-  const item = page.locator('div', { hasText: /^BLAST Search$/ }).last();
+  const item = page.locator('div', { hasText: /^Local similarity search$/ }).last();
   await item.click();
   await page.waitForTimeout(500);
   const r = await page.evaluate(() => ({
@@ -9634,6 +9634,19 @@ check('XSS: a sequence name with HTML is shown as text in the BLAST Search dialo
   }));
   const ok = r.xss === 0 && !dialogs.length && /<details/.test(r.label || '');
   return { pass: ok, detail: JSON.stringify({ ...r, dialogs }) };
+});
+
+check('the in-browser sequence search is not labelled BLAST (menu, dialog, finder)', async (page) => {
+  // The search is Smith-Waterman in a Web Worker and never runs BLAST (manual 3.4), but the
+  // right-click item, the dialog and the results window said "BLAST" (colleague review, 2026-12).
+  await loadFasta(page, '>a\nACGTACGTAC\n>b\nACGTTCGTAC\n');
+  await page.click('.seq-line[data-seq-index="0"] > .seq-name', { button: 'right' });
+  const item = page.locator('div', { hasText: /^Local similarity search$/ }).last();
+  if (!(await item.count())) return { pass: false, detail: 'no "Local similarity search" menu item' };
+  await item.click();
+  await page.waitForTimeout(500);
+  const text = await page.evaluate(() => document.querySelector('.blast-dialog').innerText);
+  return { pass: /Local similarity search/.test(text) && !/BLAST/i.test(text), detail: JSON.stringify(text.slice(0, 200)) };
 });
 
 check('localStorage blocked by the browser: the alignment still renders', async (page) => {

@@ -192,8 +192,8 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
       <a href="#al-realign-block">3.2.1 Realign Block</a>
       <a href="#al-codon-align">3.2.2 Codon-aware alignment of coding sequences</a>
       <a href="#al-addseq">3.3 Adding Sequences</a>
-      <a href="#al-blast">3.4 BLAST Search</a>
-      <a href="#al-blast-db">3.5 BLAST DB Management</a>
+      <a href="#al-blast">3.4 Local Similarity Search</a>
+      <a href="#al-blast-db">3.5 Search Database Management</a>
       <a href="#al-degap">3.6 Degap Alignment</a>
       <a href="#al-realign-consensus">3.7 Re-align Against Consensus</a>
     </div>
@@ -528,7 +528,7 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     <li><strong>Tree drawing</strong> - the Tree window now draws the tree with zoom, rooted and unrooted (equal-angle) layouts, branch swapping, re-rooting on a clicked branch, a resizable box, full screen, and SVG or PNG export of the picture.</li>
     <li><strong>Faster editing</strong> - Move and Slide dragging, entering and leaving Edit Mode, and undo/redo are no longer slowed by alignment size; conservation shading now drops only on residues a drag actually moved, instead of the whole row.</li>
     <li><strong>Variable-sites threshold &amp; breakpoint markers</strong> - percentage-based slider (0–100%) controls minimum variation for a column to be shown; breakpoint separators (⋮) indicate where conserved columns were hidden.</li>
-    <li><strong>BLAST search with database management</strong> - right-click BLAST search with dynamic local database creation (makeblastdb), add/remove databases from the viewer, batch BLAST against all databases.</li>
+    <li><strong>Local similarity search with database management</strong> - right-click similarity search with dynamic local database creation (makeblastdb), add/remove databases from the viewer, batch search against all databases.</li>
     <li><strong>Restriction Sites</strong> search in the Search menu, with 50 common enzymes, manual site input, IUPAC ambiguity support; both strands are always searched.</li>
     <li><strong>Reads view mode</strong> for SAM/BAM data with IGV-style read packing and CIGAR-expanded match/mismatch colouring.</li>
     <li><strong>Tree Builder</strong> supports both UPGMA and Neighbor-Joining with three distance correction models (p-distance, Jukes-Cantor, Kimura 2-parameter).</li>
@@ -811,7 +811,7 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
 <section id="alignment-menu">
   <h2>3. Alignment Menu</h2>
   <p>
-    The Alignment menu contains tools for realignment, sequence addition, BLAST retrieval,
+    The Alignment menu contains tools for realignment, sequence addition, similarity-search retrieval,
     and degapping.
   </p>
 
@@ -949,10 +949,10 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     <li><strong>Place at top</strong> - insert new sequences at position 1 instead of the bottom</li>
   </ul>
 
-  <h3 id="al-blast">3.4 BLAST Search</h3>
+  <h3 id="al-blast">3.4 Local Similarity Search</h3>
   <p>
     Run a similarity search directly from the viewer. Right-click a sequence name and select
-    <strong>BLAST Search</strong> (there is no button for it in the menus).
+    <strong>Local similarity search</strong> (there is no button for it in the menus).
   </p>
   <p>
     Search runs in the browser. The dialog lists the databases registered on the optional
@@ -967,17 +967,17 @@ img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; marg
     <li><strong>Not NCBI BLAST</strong> - the search always runs in the browser worker; the viewer
         never queries <code>blastn</code>. Adding a database from the viewer (§3.5) stores its FASTA on the server; when the
         NCBI BLAST+ suite is installed the server also runs <code>makeblastdb</code> on it, but the viewer's search does not need that</li>
-    <li><strong>Server required</strong> - BLAST needs the Node.js server running. On the
+    <li><strong>Server required</strong> - the search needs the Node.js server running. On the
         static GitHub Pages deployment the dialog reports
-        &quot;Server not available - no BLAST databases&quot;</li>
+        &quot;Server not available - no search databases&quot;</li>
   </ul>
   <p>Results appear in the same dialog as a ranked list, each with a short preview of the
     matched region aligned against your query; click a result to add that sequence to your
     alignment.</p>
 
-  <h3 id="al-blast-db">3.5 BLAST Database Management</h3>
+  <h3 id="al-blast-db">3.5 Search Database Management</h3>
   <p>
-    The BLAST dialog dynamically fetches database lists from the server. Click
+    The search dialog dynamically fetches database lists from the server. Click
     <strong>+ Manage Databases</strong> to open a management modal:
   </p>
   <ul>
@@ -2626,7 +2626,7 @@ Hsap_AluSx_chr9_12388   Mmus_B2_chr13_40988</pre>
     <tr><td>Ctrl+Alt+Click residue</td><td>Select column; Ctrl+Alt+drag selects a column range (§8.2)</td></tr>
     <tr><td>Drag sequence name</td><td>Reorder rows</td></tr>
     <tr><td>Drag the boundary between the names and the sequences</td><td>Set the width of the name column (the cursor becomes &#8596; over it); double-click the boundary to fit the longest name</td></tr>
-    <tr><td>Right-click alignment</td><td>Context menu with 15+ options: Copy as FASTA (gapped/ungapped), Copy as plain text (gapped/ungapped), Copy by colour (gapped/ungapped), Edit Sequence, View Chromatogram (AB1 rows), Reverse complement, Rename, Replace with consensus, Add consensus below, Delete, Clear selection, Move to Top/Bottom, Insert/Remove gap, BLAST Search, Re-align against consensus, Dot-plot (self) or Dot-plot (A vs B) with two rows selected, Find repeats, Find TSD (SINE)</td></tr>
+    <tr><td>Right-click alignment</td><td>Context menu with 15+ options: Copy as FASTA (gapped/ungapped), Copy as plain text (gapped/ungapped), Copy by colour (gapped/ungapped), Edit Sequence, View Chromatogram (AB1 rows), Reverse complement, Rename, Replace with consensus, Add consensus below, Delete, Clear selection, Move to Top/Bottom, Insert/Remove gap, Local similarity search, Re-align against consensus, Dot-plot (self) or Dot-plot (A vs B) with two rows selected, Find repeats, Find TSD (SINE)</td></tr>
     <tr><td>Right-button drag on empty space</td><td>Pan viewport (the context menu is suppressed after a drag)</td></tr>
     <tr><td>Scroll wheel</td><td>Vertical scroll</td></tr>
     <tr><td>Shift + scroll wheel</td><td>Horizontal scroll</td></tr>

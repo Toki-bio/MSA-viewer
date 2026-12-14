@@ -13,7 +13,7 @@
   var KEY_NAMES = { Del: 'Delete', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight', Esc: 'Escape', PgUp: 'PageUp', PgDn: 'PageDown' };
   var RIGHT_CLICK = [
     ['a sequence', ['Copy as FASTA gapped', 'Copy as FASTA ungapped', 'Copy as plain text gapped', 'Copy as plain text ungapped',
-      'Edit Sequence...', 'Reverse complement', 'Rename sequence', 'Delete sequence', 'Move to Top', 'Move to Bottom', 'BLAST Search',
+      'Edit Sequence...', 'Reverse complement', 'Rename sequence', 'Delete sequence', 'Move to Top', 'Move to Bottom', 'Local similarity search',
       'Re-align against consensus', 'Dot-plot (self)', 'Dot-plot vs consensus', 'Dot-plot vs pasted sequence…', 'Find repeats', 'Find TSD (SINE)']],
     ['a sequence with a coloured name', ['Copy this color (gapped)', 'Copy this color (ungapped)']],
     ['a sequence loaded from an AB1 file', ['View Chromatogram...']],
