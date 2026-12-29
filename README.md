@@ -10,7 +10,7 @@ No installation, no build step, no framework dependencies.
 - **Ten input formats with auto-detection**: FASTA, MSF, Clustal, PHYLIP, NEXUS, Stockholm,
   GenBank flatfile, ABI (AB1) chromatograms, SAM, and BAM/CRAM (read in the browser onto an open reference);
   GenBank/RefSeq records can also be fetched by accession. `?` (missing data) is kept, and binary 0/1
-  state matrices (NEXUS, PHYLIP, FASTA) load as rows of states
+  state matrices (NEXUS, PHYLIP, FASTA) load as rows of states; an RTF exported by ViewAlign reopens too (letters only, no colours)
 - **Genome view**: open a whole genome (FASTA with `.fai`, optionally BAM with `.bai`) and read only the
   part on screen
 - **Reads and variants**: a sample row called from the reads, a Variants window with the effect of each

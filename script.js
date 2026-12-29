@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v362';
+const BUILD_TAG = 'v363';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -9385,6 +9385,71 @@ function parseStockholm(text) {
     return rows.seqs();
 }
 
+// RTF import: reads back the file Export > RTF writes (exportAlignmentAsRtf), letters only. The export is
+// one line per row ("{\b NAME }" then coloured cells) ending in \line, blocks separated by an empty \line,
+// a ruler line and a "Consensus" row (bold with a colour) that carry no sequence. A name is as long as the
+// name length at export time (cut and padded); colours and shading are not read. An RTF saved by Word has
+// another structure and gives no rows (the caller then says so).
+function parseRtfAlignment(text) {
+    const n = text.length;
+    const rows = _interleavedRows();
+    let i = 0;
+    const stack = [];
+    let g = { bold: false, colour: false, skip: false };
+    let line = [];           // text pieces of the current line: { text, bold, colour }
+    let uc = 1;              // characters to skip after \uN
+    const endLine = () => {
+        const parts = line; line = [];
+        if (!parts.length) { rows.blockEnd(); return; }
+        const first = parts[0];
+        if (!first.bold || first.colour) return;     // ruler line, Consensus row, anything else
+        const name = first.text.replace(/\s+$/, '');
+        const seq = parts.slice(1).map(x => x.text).join('').replace(/\s/g, '').replace(/\./g, '-');
+        if (name && seq) rows.add(name, seq);
+    };
+    const put = (t) => { if (!g.skip && t) { line.push({ text: t, bold: g.bold, colour: g.colour }); } };
+    let pending = '';
+    const flush = () => { if (pending) { put(pending); pending = ''; } };
+    while (i < n) {
+        const c = text[i];
+        if (c === '{') { flush(); stack.push(g); g = { ...g }; i++; }
+        else if (c === '}') { flush(); g = stack.pop() || g; i++; }
+        else if (c === '\\') {
+            const d = text[i + 1];
+            if (d === '\\' || d === '{' || d === '}') { pending += d; i += 2; }
+            else if (d === "'") { pending += String.fromCharCode(parseInt(text.substr(i + 2, 2), 16) || 63); i += 4; }
+            else if (d === '*') { g.skip = true; i += 2; }
+            else if (/[a-zA-Z]/.test(d || '')) {
+                let j = i + 1;
+                while (j < n && /[a-zA-Z]/.test(text[j])) j++;
+                const word = text.slice(i + 1, j);
+                let k = j;
+                if (text[k] === '-') k++;
+                while (k < n && /[0-9]/.test(text[k])) k++;
+                const num = text.slice(j, k);
+                if (text[k] === ' ') k++;            // the space after a control word is not text
+                i = k;
+                if (word === 'line' || word === 'par') { flush(); endLine(); }
+                else if (word === 'b') { flush(); g.bold = num !== '0'; }
+                else if (word === 'cf') { flush(); g.colour = true; }
+                else if (word === 'fonttbl' || word === 'colortbl' || word === 'stylesheet' || word === 'info') g.skip = true;
+                else if (word === 'uc') uc = parseInt(num, 10) || 0;
+                else if (word === 'u') {
+                    let v = parseInt(num, 10); if (v < 0) v += 65536;
+                    pending += String.fromCharCode(v);
+                    i += uc;                         // the plain-text stand-in written after \uN
+                }
+            } else { i += 2; }                       // \~ \- \_ and other one-character symbols
+        }
+        else if (c === '\n' || c === '\r') { i++; }  // line ends in the file are not text; \line is
+        else { pending += c; i++; }
+    }
+    flush();
+    endLine();
+    if (rows.size === 0) return null;
+    return rows.seqs();
+}
+
 const FASTA_NUCLEOTIDE_CHARS = /^[ACGTUNRYMKSWHBVD.-]+$/i;
 const FASTA_PROTEIN_ONLY_CHARS = /[EFILPQZXJO*]/i;
 
@@ -17067,8 +17132,8 @@ async function parseAndRender(isFromDrop = false) {
         _failLoad(`<div class="error-message">${why}</div>`, why, 7000);
         return;
     }
-    // A snapshot .json downloaded by Snapshot > Create
-    if (inputText[0] === '{') {
+    // A snapshot .json downloaded by Snapshot > Create (an RTF also starts with a brace: it is read further down)
+    if (inputText[0] === '{' && !inputText.startsWith('{\\rtf')) {
         let payload = null;
         try { payload = JSON.parse(inputText); } catch (_) {}
         if (payload && typeof payload === 'object' && typeof payload.fasta === 'string' && 'schema' in payload) {
@@ -17162,7 +17227,12 @@ async function parseAndRender(isFromDrop = false) {
                              inputText.includes('!!AA_MULTIPLE_ALIGNMENT') ||
                              inputText.includes('!!NA_MULTIPLE_ALIGNMENT');
 
-        if (isSamContent) {
+        if (/^\s*\{\\rtf/.test(inputText.replace(/^\uFEFF/, ''))) {
+            parsed = parseRtfAlignment(inputText);
+            if (!parsed) throw new Error('No alignment found in this RTF. Only RTF exported by ViewAlign can be read; an RTF saved by Word has another structure.');
+            state.currentFilename = state.currentFilename || 'rtf_import';
+            showMessage('Read RTF exported by ViewAlign: letters only, colours are not read; names are as long as the name length used when exporting', 6000);
+        } else if (isSamContent) {
             parsed = parseSamToAlignment(inputText);
             if (!parsed) throw new Error('SAM parsing failed - check format');
             state.currentFilename = state.currentFilename || 'SAM_import';

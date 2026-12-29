@@ -17629,6 +17629,46 @@ check('Audit H5: region realign with Adjust direction turns round only the rever
 }, { timeoutMs: 120000 });
 
 // ---- Audit 2026-11-10, batch 3 -------------------------------------------------------------------------------
+// RTF import (2026-12-30): Export > RTF was one-way. The reader takes the letters back from a file ViewAlign exported:
+// names, gaps, case, rows that share a name, a protein alignment, several blocks. Colours are not read. An RTF with no
+// alignment in it (a Word file) must say so and leave the open alignment alone.
+check('RTF export reopens: rows, gaps and shared names come back; an RTF without an alignment is refused', async (page) => {
+  const fs = require('fs');
+  const rows = [
+    ['seq{x}\\é_A', 'ACGT-ACGTTGCA--GGATCCATGCATGCAAATTTGGGCCCAT'],
+    ['seq_B', 'acgtAACGTTGCAT-GGATCCATGCATGCAAATTTGGGCCC-T'],
+    ['dup', 'ACGTAACGTTGCATCGGATCCATGCATGCAAATTTGGGCCCATT'],
+    ['dup', 'ACGTAACG-TGCATCGGATCCATGCATGCAAATTTGGG-CCATT'],
+  ];
+  const fasta = rows.map(r => '>' + r[0] + '\n' + r[1]).join('\n') + '\n';
+  const roundTrip = async (text, label) => {
+    await loadFasta(page, text);
+    await page.evaluate(() => {   // 20 columns a block: three blocks; the name column wide enough for the longest name
+      const nl = document.getElementById('nameLengthNoLimit'); if (nl && !nl.checked) { nl.checked = true; nl.dispatchEvent(new Event('change', { bubbles: true })); }
+      const bs = document.getElementById('blockSizeSlider'); if (bs) { bs.value = 20; bs.dispatchEvent(new Event('input', { bubbles: true })); bs.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+    const before = await page.evaluate(() => state.seqs.map(q => q.header + ':' + q.seq));
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => document.getElementById('exportRtfButton').click())]);
+    const file = await dl.path();
+    const rtf = fs.readFileSync(file);
+    await loadFasta(page, '>decoy1\nAAAA\n>decoy2\nCCCC\n');   // a failed load keeps the open alignment, which would look like a good round trip
+    await page.setInputFiles('#fileInput', { name: label + '.rtf', mimeType: 'application/rtf', buffer: rtf });
+    await page.waitForTimeout(1200);
+    const after = await page.evaluate(() => state.seqs.map(q => q.header + ':' + q.seq));
+    return { before, after, blocks: (rtf.toString('latin1').match(/\\line\n\\line/g) || []).length };
+  };
+  const out = {};
+  out.dna = await roundTrip(fasta, 'dna');
+  out.prot = await roundTrip('>p1\nMKV-LLAGHEEWQPRSTVNKMKV-LLAGHEEWQPRSTVNK\n>p2\nMKVALLAG-EEWQPRSTVNKMKVALLAG-EEWQPRSTVNK\n', 'prot');
+  await loadFasta(page, '>decoy1\nAAAA\n>decoy2\nCCCC\n');
+  await page.setInputFiles('#fileInput', { name: 'word.rtf', mimeType: 'application/rtf', buffer: Buffer.from('{\\rtf1\\ansi\\deff0 {\\fonttbl{\\f0 Calibri;}}\\pard Hello, this is just a letter.\\par}') });
+  await page.waitForTimeout(1200);
+  out.word = await page.evaluate(() => state.seqs.map(q => q.header + ':' + q.seq));
+  const same = (r) => JSON.stringify(r.before) === JSON.stringify(r.after);
+  const ok = same(out.dna) && same(out.prot) && out.dna.blocks >= 2 && JSON.stringify(out.word) === JSON.stringify(['decoy1:AAAA', 'decoy2:CCCC']);
+  return { pass: ok, detail: JSON.stringify(out) };
+});
+
 // H7: Clustal (and Stockholm) rows were keyed by name: two sequences with the same name (names cut short by the
 // program that wrote the file) became ONE row of double length, and a sequence was gone.
 check('Audit H7: Clustal and Stockholm rows that share a name stay separate rows, over one block and over several', async (page) => {
