@@ -17629,6 +17629,65 @@ check('Audit H5: region realign with Adjust direction turns round only the rever
 }, { timeoutMs: 120000 });
 
 // ---- Audit 2026-11-10, batch 3 -------------------------------------------------------------------------------
+// Black alignment after a pause (colleague's Chrome on Windows, 2026-12-30): Chrome dropped the graphics memory behind the
+// canvases and gave them back empty ("contextrestored"). Nothing redrew them, so the opaque alignment canvas stayed solid
+// black, also when scrolled, because the cached letter pictures were canvases too and were lost with it. The loss is
+// imitated (every canvas is wiped, then the event is sent), so the check works where the browser draws without a GPU;
+// a real loss: CDP Browser.crashGpuProcess in a headed Chrome.
+check('Lost graphics memory: the alignment, its scrolling, the overlay, the dot plot and the Reads view are drawn again', async (page) => {
+  await page.evaluate(() => {   // remember every canvas made from here on, the cached letters included
+    _domBlockForTests = false;   // Block as users have it, drawn on the canvas
+    window._allCv = []; const make = document.createElement.bind(document);
+    document.createElement = (t, ...r) => { const e = make(t, ...r); if (String(t).toLowerCase() === 'canvas') window._allCv.push(e); return e; };
+    window._lose = () => {
+      const all = new Set([...window._allCv, ...document.querySelectorAll('canvas')]);
+      for (const c of all) { const opaque = c.id === 'alignmentCanvas' || !c.isConnected; const x = c.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'copy'; x.fillStyle = opaque ? '#000' : 'rgba(0,0,0,0)'; x.fillRect(0, 0, c.width, c.height); x.restore(); }
+      for (const c of all) c.dispatchEvent(new Event('contextrestored'));
+    };
+    window._pic = (id) => document.getElementById(id)?.toDataURL() || 'no ' + id + Math.random();   // a missing canvas never equals itself
+  });
+  const pic = (id) => page.evaluate((id) => window._pic(id), id);
+  const lose = async () => { await page.evaluate(() => window._lose()); await page.waitForTimeout(500); };
+  const out = {};
+  await loadFasta(page, makeFasta(120, 600));
+  for (const mode of ['canvas', 'block']) {
+    await setMode(page, mode); await page.waitForTimeout(300);
+    await page.evaluate(() => { state.selectedRows.add(2); _canvasState.scheduleDraw(); }); await page.waitForTimeout(200);
+    const scroll = async (y) => { await page.evaluate((y) => { _canvasState.offsetY = y; _canvasState.scheduleDrawMoved(); }, y); await page.waitForTimeout(200); };
+    await scroll(200); const moved = await pic('alignmentCanvas');   // before any loss
+    await scroll(0);
+    const cv = await pic('alignmentCanvas'), ov = await pic('alignmentCanvasOverlay');
+    await lose();
+    out[mode] = (await pic('alignmentCanvas')) === cv;
+    out[mode + 'Overlay'] = (await pic('alignmentCanvasOverlay')) === ov;
+    await scroll(0); await lose(); await scroll(200);
+    out[mode + 'Scrolled'] = (await pic('alignmentCanvas')) === moved && moved !== cv;
+  }
+  // Chrome may also give up without the event: the page is looked at again and the canvas is still lost
+  out.gaveUp = await page.evaluate(async () => {
+    const old = _canvasState.canvas; old.getContext('2d').isContextLost = () => true;
+    document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 2500));
+    return _canvasState.canvas !== old && _canvasState.canvas.isConnected;
+  });
+  await page.evaluate(() => openDotPlot(state.seqs[0].seq, state.seqs[1].seq, 'a', 'b')); await page.waitForTimeout(1500);
+  const dot = await pic('dotPlotCanvas');
+  await lose();
+  out.dot = (await pic('dotPlotCanvas')) === dot && dot.length > 3000;
+  await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  const ref = 'ACGTTGCAAGTCCATGCATT'.repeat(20);
+  await page.setInputFiles('#fileInput', { name: 'ref.fa', mimeType: 'text/plain', buffer: Buffer.from('>ref\n' + ref + '\n') });
+  await page.waitForFunction(() => state.seqs && state.seqs.length === 1);
+  await page.waitForTimeout(500);
+  const sam = '@SQ\tSN:ref\tLN:400\n' + Array.from({ length: 30 }, (_, k) => `r${k}\t0\tref\t${k * 10 + 1}\t60\t60M\t*\t0\t0\t${ref.slice(k * 10, k * 10 + 60)}\t*`).join('\n') + '\n';
+  await page.setInputFiles('#bamFileInput', { name: 'r.sam', mimeType: 'text/plain', buffer: Buffer.from(sam) });
+  await page.waitForFunction(() => document.getElementById('readsCanvas') && _readsView && _readsView.drawn.length > 0, null, { timeout: 30000 });
+  await page.waitForTimeout(300);
+  const rd = await pic('readsCanvas');
+  await lose();
+  out.reads = (await pic('readsCanvas')) === rd && rd.length > 3000;
+  return { pass: Object.values(out).every(v => v === true), detail: JSON.stringify(out) };
+});
+
 // RTF import (2026-12-30): Export > RTF was one-way. The reader takes the letters back from a file ViewAlign exported:
 // names, gaps, case, rows that share a name, a protein alignment, several blocks. Colours are not read. An RTF with no
 // alignment in it (a Word file) must say so and leave the open alignment alone.
@@ -17655,6 +17714,7 @@ check('RTF export reopens: rows, gaps and shared names come back; an RTF without
     await page.setInputFiles('#fileInput', { name: label + '.rtf', mimeType: 'application/rtf', buffer: rtf });
     await page.waitForTimeout(1200);
     const after = await page.evaluate(() => state.seqs.map(q => q.header + ':' + q.seq));
+    out.notice = await page.evaluate(() => /colours/.test(document.getElementById('statusMessage').textContent));   // v363: "File loaded successfully!" replaced it at once
     return { before, after, blocks: (rtf.toString('latin1').match(/\\line\n\\line/g) || []).length };
   };
   const out = {};
@@ -17665,7 +17725,7 @@ check('RTF export reopens: rows, gaps and shared names come back; an RTF without
   await page.waitForTimeout(1200);
   out.word = await page.evaluate(() => state.seqs.map(q => q.header + ':' + q.seq));
   const same = (r) => JSON.stringify(r.before) === JSON.stringify(r.after);
-  const ok = same(out.dna) && same(out.prot) && out.dna.blocks >= 2 && JSON.stringify(out.word) === JSON.stringify(['decoy1:AAAA', 'decoy2:CCCC']);
+  const ok = out.notice && same(out.dna) && same(out.prot) && out.dna.blocks >= 2 && JSON.stringify(out.word) === JSON.stringify(['decoy1:AAAA', 'decoy2:CCCC']);
   return { pass: ok, detail: JSON.stringify(out) };
 });
 

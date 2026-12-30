@@ -3,7 +3,7 @@
 // RELEASE_VERSION is the release version (package.json, CITATION.cff, git tag
 // v<RELEASE_VERSION>, tests/meta/version.test.js); BUILD_TAG counts every deploy.
 const RELEASE_VERSION = '1.34.1';
-const BUILD_TAG = 'v363';
+const BUILD_TAG = 'v364';
 // Sentinel row index for consensus-line nucleotide selection (not in state.seqs).
 const CONSENSUS_ROW_INDEX = -1;
 const COL_SEL_EDGE = '#4fc3f7';   // the edge line of a run of selected columns (styles.css .col-sel-l / .col-sel-r)
@@ -7477,6 +7477,9 @@ function _renderCanvasAlignment(len, conservationData, shadeMode, blackThresh, d
         });
     }
     _canvasState.scheduleOverlay = scheduleOverlay;
+    // Chrome dropped the graphics memory and gave the canvases back empty (_redrawLostCanvases): the cached letters
+    // and box ends are canvases too and are as empty, so they are made again, not copied
+    _canvasState.redrawLost = () => { _glyphCache.clear(); _boxEndCache.clear(); _markDirty(); scheduleDraw(); };
     // Outside callers ask for a redraw because state changed (selection, search, edit), not
     // the offset; without marking dirty, draw() skipped them unless the view had moved.
     _canvasState.scheduleDraw = () => { _markDirty(); scheduleDraw(); };
@@ -9388,8 +9391,8 @@ function parseStockholm(text) {
 // RTF import: reads back the file Export > RTF writes (exportAlignmentAsRtf), letters only. The export is
 // one line per row ("{\b NAME }" then coloured cells) ending in \line, blocks separated by an empty \line,
 // a ruler line and a "Consensus" row (bold with a colour) that carry no sequence. A name is as long as the
-// name length at export time (cut and padded); colours and shading are not read. An RTF saved by Word has
-// another structure and gives no rows (the caller then says so).
+// name length at export time (cut and padded); colours and shading are not read. A file saved
+// again by Word reads too (tried once, 2026-12-30); an RTF without an alignment gives no rows (the caller says so).
 function parseRtfAlignment(text) {
     const n = text.length;
     const rows = _interleavedRows();
@@ -17229,9 +17232,9 @@ async function parseAndRender(isFromDrop = false) {
 
         if (/^\s*\{\\rtf/.test(inputText.replace(/^\uFEFF/, ''))) {
             parsed = parseRtfAlignment(inputText);
-            if (!parsed) throw new Error('No alignment found in this RTF. Only RTF exported by ViewAlign can be read; an RTF saved by Word has another structure.');
+            if (!parsed) throw new Error('No alignment found in this RTF. Only RTF exported by ViewAlign can be read.');
             state.currentFilename = state.currentFilename || 'rtf_import';
-            showMessage('Read RTF exported by ViewAlign: letters only, colours are not read; names are as long as the name length used when exporting', 6000);
+            _parseNotice = 'RTF read: letters only, colours are not read; names are as long as the name length set when exporting.';   // shown after the load; a message here was replaced at once
         } else if (isSamContent) {
             parsed = parseSamToAlignment(inputText);
             if (!parsed) throw new Error('SAM parsing failed - check format');
@@ -20879,6 +20882,34 @@ const _sessionAutosave = {
         showMessage(`Session restored: ${e.name}` + (e.dirty ? '. Its edits were never saved to a file: Save or Ctrl+S keeps them.' : ''), 5000);
     }
 };
+// Chrome can drop the graphics memory behind a page's canvases (sleep, a driver reset, a page left alone). It gives them
+// back empty and says so with "contextrestored"; what was drawn is the page's to draw again. Nothing did, and the opaque
+// alignment canvas stayed solid black until a reload (colleague's Windows PC, 2026-12-30). The event does not bubble,
+// so it is caught on its way down, for whichever canvas is on the page.
+function _redrawLostCanvases(id) {
+    if (id === 'alignmentCanvas' || id === 'alignmentCanvasOverlay') _canvasState.redrawLost?.();
+    else if (id === 'readsCanvas') {
+        if (_readsView) _readsView._pafLayer = null;   // cached pictures, lost with the rest
+        if (_genome) _genome.hatch = null;
+        _readsSchedule();
+    } else if ((id === 'dotPlotCanvas' || id === 'dotPlotOverlay') && _dotPlotState.rows) {
+        _dotPlotState._pool = null;
+        if (_dotPlotState.overview) _dotPlotState.overview = _dotPooledCanvas(_dotPlotState.overviewBin);
+        _dotRender();
+        _dotRedrawOverlay();
+    }
+}
+window.addEventListener('contextrestored', (e) => { if (e.target instanceof HTMLCanvasElement) _redrawLostCanvases(e.target.id); }, true);
+// Chrome tries a few times and may give up without the event: seen again and still lost, the view gets new canvases
+let _lostCanvasTimer = null;
+document.addEventListener('visibilitychange', () => {
+    clearTimeout(_lostCanvasTimer);
+    if (document.visibilityState !== 'visible') return;
+    _lostCanvasTimer = setTimeout(() => {
+        const c = document.getElementById('alignmentCanvas') || document.getElementById('readsCanvas');
+        if (c && c.getContext('2d').isContextLost?.()) renderAlignment();
+    }, 1500);
+});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && _sessionAutosave._timer) _sessionAutosave.saveNow(); });
 window.addEventListener('load', () => {
     el('sessionRestoreMenuButton')?.addEventListener('click', () => _sessionAutosave.restore());

@@ -67,6 +67,7 @@
         modal.querySelector('#chromatogramResetView').addEventListener('click', () => { viewState.scale = 1; viewState.offsetX = 0; render(); });
         modal.querySelector('#chromatogramApplyEdits').addEventListener('click', applyEdits);
 
+        canvas.addEventListener('contextrestored', render);   // graphics memory lost: the canvas comes back empty (script.js, _redrawLostCanvases)
         canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
             zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.offsetX);
